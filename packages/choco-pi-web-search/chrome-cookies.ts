@@ -12,6 +12,7 @@ interface BrowserConfig {
   name: string;
   baseDir: string;
   usesLocalAppData?: boolean;
+  usesXdgConfigHome?: boolean;
   keychainService?: string;
   keychainAccount?: string;
   secretToolApp?: string;
@@ -101,8 +102,31 @@ const MACOS_BROWSER_CONFIGS: BrowserConfig[] = [
 ];
 
 const LINUX_BROWSER_CONFIGS: BrowserConfig[] = [
-  { name: "Chromium", baseDir: ".config/chromium", secretToolApp: "chromium" },
-  { name: "Chrome", baseDir: ".config/google-chrome", secretToolApp: "chrome" },
+  { name: "Chromium", baseDir: "chromium", usesXdgConfigHome: true, secretToolApp: "chromium" },
+  { name: "Chrome", baseDir: "google-chrome", usesXdgConfigHome: true, secretToolApp: "chrome" },
+  {
+    name: "Brave",
+    baseDir: "BraveSoftware/Brave-Browser",
+    usesXdgConfigHome: true,
+    secretToolApp: "brave",
+  },
+  {
+    name: "Edge",
+    baseDir: "microsoft-edge",
+    usesXdgConfigHome: true,
+    secretToolApp: "microsoft-edge",
+  },
+  { name: "Chromium (Snap)", baseDir: "snap/chromium/common/chromium", secretToolApp: "chromium" },
+  {
+    name: "Chrome (Flatpak)",
+    baseDir: ".var/app/com.google.Chrome/config/google-chrome",
+    secretToolApp: "chrome",
+  },
+  {
+    name: "Brave (Flatpak)",
+    baseDir: ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser",
+    secretToolApp: "brave",
+  },
 ];
 
 const WINDOWS_BROWSER_CONFIGS: BrowserConfig[] = [
@@ -518,9 +542,15 @@ async function cookieDatabasePath(
 }
 
 function browserBasePath(home: string, config: BrowserConfig): string {
-  return config.usesLocalAppData
-    ? join(localAppDataPath(home), config.baseDir)
-    : join(home, config.baseDir);
+  if (config.usesLocalAppData) return join(localAppDataPath(home), config.baseDir);
+  if (config.usesXdgConfigHome) return join(xdgConfigHomePath(home), config.baseDir);
+  return join(home, config.baseDir);
+}
+
+function xdgConfigHomePath(home: string): string {
+  const xdgConfigHome = process.env.XDG_CONFIG_HOME?.trim();
+  if (xdgConfigHome !== undefined && xdgConfigHome !== "") return xdgConfigHome;
+  return join(home, ".config");
 }
 
 function localAppDataPath(home: string): string {

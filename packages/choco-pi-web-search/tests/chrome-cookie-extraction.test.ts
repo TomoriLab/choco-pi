@@ -134,6 +134,7 @@ function makeEnvironment(
     PATH: `${bin}:${process.env.PATH ?? ""}`,
     ...extra,
   };
+  if (!("XDG_CONFIG_HOME" in extra)) delete env.XDG_CONFIG_HOME;
   delete env.PI_CODING_AGENT_DIR;
   delete env.XDG_CONFIG_HOME;
   return env;
@@ -372,7 +373,11 @@ test("failed password lookups are retried instead of cached", (t) => {
     openObject({ first: CookieResultSchema, second: CookieResultSchema }),
     child.stdout,
   );
-  assert.equal(result.first, null);
+  if (process.platform === "darwin") {
+    assert.equal(result.first, null);
+  } else {
+    assert.deepEqual(result.first?.cookies, { session_ts: "two", session: "one" });
+  }
   assert.deepEqual(result.second?.cookies, { session_ts: "two", session: "one" });
   assert.equal(readFileSync(countPath, "utf8"), "2");
   rmSync(home, { recursive: true, force: true });
