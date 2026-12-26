@@ -12,6 +12,7 @@ import {
   isIsolatedAstGrepAvailable,
   isolatedAstGrepInvocation,
 } from "./isolated-ast-grep.ts";
+import { detectMuslLibc } from "./lsp/typescript-launch.ts";
 import { pathExists } from "./path-exists.ts";
 import { isProjectExecutionAllowed } from "./project-trust.ts";
 import { safeSpawnAsync, type SpawnResult } from "./safe-spawn.ts";
@@ -439,7 +440,10 @@ export class SgRunner {
 
   private async probePlatformPackageBinary(): Promise<string | undefined> {
     const { platform, arch } = process;
-    const suffix = PLATFORM_PACKAGE_SUFFIXES.get(`${platform}-${arch}`);
+    let suffix = PLATFORM_PACKAGE_SUFFIXES.get(`${platform}-${arch}`);
+    if (platform === "linux" && (arch === "x64" || arch === "arm64")) {
+      suffix = `linux-${arch}-${(await detectMuslLibc()) ? "musl" : "gnu"}`;
+    }
     if (!suffix) return undefined;
     const exeName = platform === "win32" ? "sg.exe" : "sg";
     const pkgName = `@ast-grep/cli-${suffix}`;

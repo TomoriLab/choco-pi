@@ -2,32 +2,38 @@ import { createRequire } from "node:module";
 
 const _require = createRequire(import.meta.url);
 
-const AST_GREP_NATIVE_PACKAGES: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
+const AST_GREP_NATIVE_PACKAGES: ReadonlyMap<
+  string,
+  ReadonlyMap<string, readonly string[]>
+> = new Map([
   [
     "win32",
     new Map([
-      ["x64", "@ast-grep/cli-win32-x64-msvc"],
-      ["arm64", "@ast-grep/cli-win32-arm64-msvc"],
-      ["ia32", "@ast-grep/cli-win32-ia32-msvc"],
+      ["x64", ["@ast-grep/cli-win32-x64-msvc"]],
+      ["arm64", ["@ast-grep/cli-win32-arm64-msvc"]],
+      ["ia32", ["@ast-grep/cli-win32-ia32-msvc"]],
     ]),
   ],
   [
     "darwin",
     new Map([
-      ["arm64", "@ast-grep/cli-darwin-arm64"],
-      ["x64", "@ast-grep/cli-darwin-x64"],
+      ["arm64", ["@ast-grep/cli-darwin-arm64"]],
+      ["x64", ["@ast-grep/cli-darwin-x64"]],
     ]),
   ],
   [
     "linux",
     new Map([
-      ["x64", "@ast-grep/cli-linux-x64-gnu"],
-      ["arm64", "@ast-grep/cli-linux-arm64-gnu"],
+      ["x64", ["@ast-grep/cli-linux-x64-gnu", "@ast-grep/cli-linux-x64-musl"]],
+      ["arm64", ["@ast-grep/cli-linux-arm64-gnu", "@ast-grep/cli-linux-arm64-musl"]],
     ]),
   ],
 ]);
 
-function astGrepNativePackageName(platform: NodeJS.Platform, arch: string): string | undefined {
+function astGrepNativePackageNames(
+  platform: NodeJS.Platform,
+  arch: string,
+): readonly string[] | undefined {
   return AST_GREP_NATIVE_PACKAGES.get(platform)?.get(arch);
 }
 
@@ -35,14 +41,15 @@ export function resolveAstGrepNativeExe(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
 ): string | undefined {
-  const pkgName = astGrepNativePackageName(platform, arch);
-  if (!pkgName) return undefined;
+  const pkgNames = astGrepNativePackageNames(platform, arch);
+  if (!pkgNames) return undefined;
   const binaryName = platform === "win32" ? "ast-grep.exe" : "ast-grep";
-  try {
-    return _require.resolve(`${pkgName}/${binaryName}`);
-  } catch {
-    return undefined;
+  for (const pkgName of pkgNames) {
+    try {
+      return _require.resolve(`${pkgName}/${binaryName}`);
+    } catch {}
   }
+  return undefined;
 }
 
 export interface DiagnosticStrategy {
