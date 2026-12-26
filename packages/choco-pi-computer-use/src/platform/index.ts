@@ -123,6 +123,10 @@ export function platformBackendForRuntime(
 
 let activePlatformBackend = platformBackendForRuntime();
 
+export function isActivePlatformBackend(backend: ComputerUsePlatformBackend): boolean {
+  return activePlatformBackend === backend;
+}
+
 export const currentPlatformBackend: ComputerUsePlatformBackend = {
   get name() {
     return activePlatformBackend.name;

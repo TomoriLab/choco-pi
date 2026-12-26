@@ -39,6 +39,9 @@ import {
   notifyUnlessStale,
   setForegroundPromptMode,
 } from "../src/grant-prompt.ts";
+import { isActivePlatformBackend } from "../src/platform/index.ts";
+import { linuxBackend } from "../src/platform/linux/backend.ts";
+import { hasLinuxHelperExecutable } from "../src/platform/linux/helper.ts";
 import { hostParams } from "../src/schema-bridge.ts";
 import { boundToolError } from "../src/output.ts";
 import {
@@ -502,6 +505,11 @@ export interface ComputerUseSessionHandlers {
   sessionShutdown: (event: SessionShutdownEvent, ctx: ExtensionContext) => Promise<void>;
 }
 
+export async function shouldAutoSetupComputerUse(): Promise<boolean> {
+  if (isActivePlatformBackend(linuxBackend)) return hasLinuxHelperExecutable();
+  return true;
+}
+
 export function createComputerUseSessionHandlers(): ComputerUseSessionHandlers {
   let startedSessionKey: string | undefined;
   let startedScope: SessionScope | undefined;
@@ -516,6 +524,8 @@ export function createComputerUseSessionHandlers(): ComputerUseSessionHandlers {
       await runInSessionScope(scope, async () => {
         const loaded = await loadComputerUseConfig(cwd);
         if (!ui || scope.retired || startedScope !== scope) return;
+        if (!(await shouldAutoSetupComputerUse())) return;
+        if (scope.retired || startedScope !== scope) return;
         try {
           await runWithComputerUseConfig(loaded, async () => {
             await ensureComputerUseSetup(ctx, scope.signal);

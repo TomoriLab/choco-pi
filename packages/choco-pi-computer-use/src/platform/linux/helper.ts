@@ -21,7 +21,12 @@ export function linuxHelperPath(
   if (override) return override;
   return path.join(piAgentDir(env, home), "helpers", "pi-computer-use", "linux-bridge");
 }
-const LINUX_HELPER_PATH = linuxHelperPath();
+export async function hasLinuxHelperExecutable(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  home: string = os.homedir(),
+): Promise<boolean> {
+  return isExecutable(linuxHelperPath(env, home));
+}
 
 async function waitForShared<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
@@ -57,14 +62,18 @@ class LinuxHelperClient {
   }
 
   async ensureInstalled(signal?: AbortSignal): Promise<void> {
-    if ((await isExecutable(LINUX_HELPER_PATH)) && this.installChecked) return;
+    const helperPath = linuxHelperPath();
+    if (await isExecutable(helperPath)) {
+      this.installChecked = true;
+      return;
+    }
     if (!this.installPromise) {
       const installPromise = (async () => {
         await runHelperSetup("linux", {
-          env: { PI_COMPUTER_USE_LINUX_HELPER_PATH: LINUX_HELPER_PATH },
+          env: { PI_COMPUTER_USE_LINUX_HELPER_PATH: helperPath },
         });
-        if (!(await isExecutable(LINUX_HELPER_PATH)))
-          throw new Error(`Failed to install Linux helper at ${LINUX_HELPER_PATH}.`);
+        if (!(await isExecutable(helperPath)))
+          throw new Error(`Failed to install Linux helper at ${helperPath}.`);
         this.installChecked = true;
       })();
       this.installPromise = installPromise;
@@ -100,7 +109,7 @@ class LinuxHelperClient {
   }
 
   private async startProcess(): Promise<ChildProcessWithoutNullStreams> {
-    const child = this.channel.open(LINUX_HELPER_PATH);
+    const child = this.channel.open(linuxHelperPath());
     child.on("exit", (code, signalName) => {
       if (this.child !== child) return;
       this.child = undefined;
