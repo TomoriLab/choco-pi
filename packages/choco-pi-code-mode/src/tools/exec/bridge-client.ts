@@ -18,7 +18,7 @@ import {
 } from "@earendil-works/pi-schema";
 import { finiteNum } from "../../value-guards.ts";
 import { formatNativeBinaryError } from "../../native-binary-error.ts";
-import { getBundledToolBinaryPath } from "../native/binary.ts";
+import { formatMissingBundledBinaryError, getBundledToolBinaryPath } from "../native/binary.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -258,8 +258,7 @@ export function createExecBridgeClient(
     if (closed) throw new Error("exec_bridge is shut down");
     if (connection && !connection.child.killed) return connection;
     const binary = binaryPath();
-    if (!binary)
-      throw new Error(`exec_bridge binary is not bundled for ${process.platform}-${process.arch}`);
+    if (!binary) throw new Error(formatMissingBundledBinaryError("exec_bridge"));
     const started = new BridgeConnection(binary, (ended) => {
       if (connection === ended) connection = undefined;
     });

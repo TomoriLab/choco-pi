@@ -83,13 +83,11 @@ async function executeRustViewImageContent(
   signal: AbortSignal | undefined,
   customRustBinariesDir?: string,
 ): Promise<ViewImageContent> {
-  const [{ getBundledToolBinaryPath }, { runBundledTool }] = await Promise.all([
-    loadNativeBinary(),
-    loadNativeRunner(),
-  ]);
+  const [{ formatMissingBundledBinaryError, getBundledToolBinaryPath }, { runBundledTool }] =
+    await Promise.all([loadNativeBinary(), loadNativeRunner()]);
   const binary = getBundledToolBinaryPath("view_image", {}, customRustBinariesDir);
   if (!binary) {
-    throw new Error(`view_image binary is not bundled for ${process.platform}-${process.arch}`);
+    throw new Error(formatMissingBundledBinaryError("view_image"));
   }
   const child = await runBundledTool({
     binary,

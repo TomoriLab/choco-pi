@@ -3,6 +3,7 @@ import { arr, bool, compile, nullable, obj, oneOf, opt, str } from "@earendil-wo
 import { finiteNum } from "../../value-guards.ts";
 import { parsePatchActions } from "../../patch/parser.ts";
 import { ExecutePatchError, type ExecutePatchResult } from "../../patch/types.ts";
+import { formatMissingBundledBinaryError } from "../native/binary.ts";
 import { getBundledApplyPatchBinaryPath } from "./binary.ts";
 import { parseSingleJsonLine, runBundledTool } from "../native/runner.ts";
 
@@ -85,7 +86,7 @@ export async function executePatchWithRust({
 }): Promise<ExecutePatchResult> {
   const binary = getBundledApplyPatchBinaryPath(customRustBinariesDir);
   if (!binary) {
-    throw new Error(`apply_patch binary is not bundled for ${process.platform}-${process.arch}`);
+    throw new Error(formatMissingBundledBinaryError("apply_patch"));
   }
   const child = await runBundledTool({
     binary,
