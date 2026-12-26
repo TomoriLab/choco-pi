@@ -39,7 +39,13 @@ export function parseEditorRule(
   return match?.[1] ? { count: match[1] } : undefined;
 }
 
-const FD_EXECUTABLES = process.platform === "win32" ? ["fd.exe"] : ["fd"];
+function fdExecutablesForPlatform(platform: NodeJS.Platform): readonly string[] {
+  if (platform === "win32") return ["fd.exe"];
+  if (platform === "linux") return ["fd", "fdfind"];
+  return ["fd"];
+}
+
+const FD_EXECUTABLES = fdExecutablesForPlatform(process.platform);
 
 export function findFdOnPath(environment: NodeJS.ProcessEnv = process.env): string | null {
   const pathKey = Object.keys(environment).find((key) => key.toLowerCase() === "path") ?? "PATH";

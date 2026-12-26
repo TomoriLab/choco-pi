@@ -8,6 +8,8 @@ export function enableOsc52ForRemoteViewers(env: Record<string, string | undefin
     env.ZELLIJ !== undefined ||
     env.TMUX !== undefined ||
     env.STY !== undefined ||
+    env.SSH_TTY !== undefined ||
+    env.SSH_CONNECTION !== undefined ||
     term.startsWith("tmux") ||
     term.startsWith("screen");
   if (!remoteCapable) return false;
