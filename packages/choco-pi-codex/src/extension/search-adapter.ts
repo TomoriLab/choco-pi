@@ -386,16 +386,11 @@ async function codexWebRunAvailability(
       "unavailable",
       "Native OpenAI web search requires a bound host context",
     );
-  const [{ getBundledToolBinaryPath }, providerModule] = await Promise.all([
-    loadNativeBinary(),
-    loadToolProvider(),
-  ]);
+  const [{ formatMissingBundledBinaryError, getBundledToolBinaryPath }, providerModule] =
+    await Promise.all([loadNativeBinary(), loadToolProvider()]);
   assertCurrent(context);
   if (!webRunBinaryPath(getBundledToolBinaryPath, customRustBinariesDir))
-    return webRunAvailability(
-      "unavailable",
-      `web_run binary is not bundled for ${process.platform}-${process.arch}`,
-    );
+    return webRunAvailability("unavailable", formatMissingBundledBinaryError("web_run"));
   try {
     await providerModule.resolveOpenAICodexToolProvider(modelRegistry);
     assertCurrent(context);

@@ -155,7 +155,7 @@ export async function executeCodexWebSearch(
     options.isSessionCurrent ?? (() => sessionManager.getSessionId() === contextSessionId);
   assertWebSearchLive(signal, isSessionCurrent);
   const [
-    { getBundledToolBinaryPath },
+    { formatMissingBundledBinaryError, getBundledToolBinaryPath },
     { resolveCodexToolProvider },
     { CodexWebRunTransportError, executeConfiguredCodexWebRun },
   ] = await Promise.all([loadNativeBinary(), loadToolProvider(), loadWebRunBackend()]);
@@ -166,7 +166,7 @@ export async function executeCodexWebSearch(
   if (!webRunPath)
     throw new CodexWebRunTransportError(
       "missing_binary",
-      `web_run binary is not bundled for ${process.platform}-${process.arch}`,
+      formatMissingBundledBinaryError("web_run"),
     );
   const provider = await resolveCodexToolProvider(
     { model: currentModel, modelRegistry },

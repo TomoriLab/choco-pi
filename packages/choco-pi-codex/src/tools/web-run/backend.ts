@@ -1,3 +1,4 @@
+import { formatMissingBundledBinaryError } from "@choco-pi/code-mode/tools/native/binary";
 import { spawn } from "node:child_process";
 import {
   formatNativeBinaryError,
@@ -276,7 +277,7 @@ async function executeCodexWebRun(
   if (!binaryPath)
     throw new CodexWebRunTransportError(
       "missing_binary",
-      `web_run binary is not bundled for ${process.platform}-${process.arch}`,
+      formatMissingBundledBinaryError("web_run"),
     );
   if (requireOpenAI && provider.route !== "openai-codex")
     throw new CodexWebRunTransportError(
