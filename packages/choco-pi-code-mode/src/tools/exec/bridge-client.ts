@@ -132,14 +132,17 @@ export class BridgeResponseRouter {
   }
 
   push(data: Buffer): void {
-    this.#lineBuffer += this.#decoder.write(data);
-    let newline = this.#lineBuffer.indexOf("\n");
+    const chunk = this.#decoder.write(data);
+    let start = 0;
+    let newline = chunk.indexOf("\n");
     while (newline !== -1) {
-      const line = this.#lineBuffer.slice(0, newline).trim();
-      this.#lineBuffer = this.#lineBuffer.slice(newline + 1);
+      const line = (this.#lineBuffer + chunk.slice(start, newline)).trim();
+      this.#lineBuffer = "";
       if (line) this.#dispatch(line);
-      newline = this.#lineBuffer.indexOf("\n");
+      start = newline + 1;
+      newline = chunk.indexOf("\n", start);
     }
+    this.#lineBuffer += chunk.slice(start);
   }
 
   close(): void {
@@ -365,10 +368,13 @@ export function descendantGroups(
   ownPid: number,
 ): Set<number> {
   const ownProcessGroup = processes.find((entry) => entry.pid === ownPid)?.processGroupId;
+  const rootProcessGroup = processes.find((entry) => entry.pid === rootPid)?.processGroupId;
   const groups = new Set<number>();
   for (const entry of processes) {
     if (entry.pid === rootPid || !descendants.has(entry.pid)) continue;
-    if (entry.processGroupId !== ownProcessGroup) groups.add(entry.processGroupId);
+    if (entry.processGroupId === ownProcessGroup || entry.processGroupId === rootProcessGroup)
+      continue;
+    groups.add(entry.processGroupId);
   }
   return groups;
 }

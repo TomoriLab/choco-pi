@@ -18,3 +18,8 @@ All forked code in `choco-pi` is maintained independently with no upstream sync.
 | `lmilojevicc/pi-zentui`                                | `0.20.1`        |
 | `@maddeye/pi-nord`                                     | `1.0.0`         |
 | `nicobailon/pi-web-access`                             | `0.24.1`        |
+
+The `apply_patch`, `exec_bridge`, `view_image` and `web_run` executables come from
+`package/src/tools/*/bin/` in the [MIT-licensed pi-codex-conversion 3.0.18 archive](https://registry.npmjs.org/@howaboua/pi-codex-conversion/-/pi-codex-conversion-3.0.18.tgz).
+The archive's npm integrity value is `sha512-o4TurYxK5LX+x3V3RUxtnLLDnO0Eg4/z+xPnXuHaptvO+uudIUw9WkhkZquceFoo5BQIJ/O4zpryYRHxUegd/A==`.
+The [Code Mode](packages/choco-pi-code-mode/LICENSE) and [Codex](packages/choco-pi-codex/LICENSE) packages include the upstream license.

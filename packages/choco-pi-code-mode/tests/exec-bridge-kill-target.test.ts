@@ -57,13 +57,14 @@ test("descendants are found transitively regardless of table order", () => {
   );
 });
 
-test("groups to kill exclude the root's own entry and the caller's group", () => {
+test("group signals spare both the root and the caller when descendants share their groups", () => {
   const table = [
     { pid: 5, parentPid: 1, processGroupId: 5 },
-    { pid: 10, parentPid: 5, processGroupId: 5 },
+    { pid: 10, parentPid: 5, processGroupId: 10 },
     { pid: 11, parentPid: 10, processGroupId: 5 },
     { pid: 12, parentPid: 10, processGroupId: 12 },
     { pid: 13, parentPid: 12, processGroupId: 12 },
+    { pid: 14, parentPid: 10, processGroupId: 10 },
   ];
   const descendants = descendantPids(table, 10);
   assert.deepEqual([...descendantGroups(table, descendants, 10, 5)], [12]);

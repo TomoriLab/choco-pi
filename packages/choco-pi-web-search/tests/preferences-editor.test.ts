@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 
+process.env.COLORTERM = "truecolor";
 initTheme("dark", false);
 
 const agentDir = await mkdtemp(join(tmpdir(), "choco-pi-web-search-pref-editor-"));

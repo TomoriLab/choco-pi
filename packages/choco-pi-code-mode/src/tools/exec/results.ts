@@ -5,7 +5,6 @@ import {
   generateChunkId,
   peekOutputSince,
   peekUnconsumedOutput,
-  truncateOutput,
   type ExecOutputSessionState,
 } from "./output.ts";
 
@@ -149,7 +148,7 @@ export function makeSnapshotResult(
 ): UnifiedExecResult {
   const snapshot = unconsumedOnly
     ? peekUnconsumedOutput(session, maxOutputTokens)
-    : truncateOutput(session.buffer, maxOutputTokens);
+    : peekOutputSince(session, 0, maxOutputTokens);
   return fromSnapshot(session, waitMs, snapshot);
 }
 

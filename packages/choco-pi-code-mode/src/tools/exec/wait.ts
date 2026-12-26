@@ -65,8 +65,7 @@ export function waitForExitOrInactivity(
       if (session.exitCode === undefined || session.exitCode === null) {
         if (session.outputVersion !== outputVersion) {
           outputVersion = session.outputVersion;
-          if (idleTimer) clearTimeout(idleTimer);
-          idleTimer = setTimeout(finish, idleTimeMs);
+          idleTimer?.refresh();
         }
         emitUpdate();
         return;

@@ -138,10 +138,10 @@ function leaveUnreadOutput(manager: ExecSessionManager, count: number): Promise<
 
 function createMemoryProbe(): () => number {
   v8.setFlagsFromString("--expose-gc");
-  const collector = new vm.Script("gc()");
+  const collectAndReleaseExternalBuffers = new vm.Script("gc(); gc()");
   const gcContext = vm.createContext();
   return () => {
-    collector.runInContext(gcContext);
+    collectAndReleaseExternalBuffers.runInContext(gcContext);
     const { heapUsed, external } = process.memoryUsage();
     return heapUsed + external;
   };

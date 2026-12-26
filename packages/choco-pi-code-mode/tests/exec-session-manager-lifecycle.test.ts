@@ -45,6 +45,42 @@ test("a completed session replays its result on an empty poll and refuses stdin"
   });
 });
 
+test("progress and final counts include pipe output already trimmed from the buffer", async (t) => {
+  const manager = createExecSessionManager({ maxSessionBufferChars: 1024 });
+  t.after(() => manager.shutdown());
+  let progressCount: number | undefined;
+  const result = await manager.exec(
+    {
+      cmd: "head -c 262144 /dev/zero | tr '\\0' x",
+      login: false,
+      yield_time_ms: 10_000,
+      max_output_tokens: 100,
+    },
+    tmpdir(),
+    t.signal,
+    (update) => {
+      progressCount = update.original_token_count;
+    },
+  );
+  assert.equal(result.exit_code, 0);
+  assert.equal(result.output, "x".repeat(400));
+  assert.equal(result.original_token_count, 65_536);
+  assert.equal(progressCount, result.original_token_count);
+});
+
+test("discarded control bytes do not evict visible pipe output", async (t) => {
+  const manager = createExecSessionManager({ maxSessionBufferChars: 1024 });
+  t.after(() => manager.shutdown());
+  const result = await manager.exec(
+    { cmd: "printf start; head -c 131072 /dev/zero; printf end", login: false },
+    tmpdir(),
+    t.signal,
+  );
+  assert.equal(result.exit_code, 0);
+  assert.equal(result.output, "startend");
+  assert.equal(result.original_token_count, 2);
+});
+
 test("a running pipe session lists, refuses stdin, and terminates once", async () => {
   await withManager(async (manager) => {
     const reasons: ExecSessionChangeReason[] = [];

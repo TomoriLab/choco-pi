@@ -1,5 +1,6 @@
 import {
   detachFromSource,
+  maxCharsForTokens,
   normalizePipeOutput,
   releaseConsumedOutput,
   storedByteLength,
@@ -81,7 +82,7 @@ export interface WriteStdinInput {
   max_output_tokens?: number | undefined;
 }
 
-type ExecSession = BridgeExecSession;
+type ExecSession = BridgeExecSession & { initialPipeBufferChars?: number };
 
 export type ExecSessionUpdateCallback = (result: UnifiedExecResult) => void;
 
@@ -419,20 +420,21 @@ function sessionBufferLimit(state: SessionManagerState, session: ExecSession): n
   if (state.configuredMaxSessionBufferChars !== undefined) {
     return state.configuredMaxSessionBufferChars;
   }
-  return session.tty ? DEFAULT_MAX_TTY_SESSION_BUFFER_CHARS : DEFAULT_MAX_PIPE_SESSION_BUFFER_CHARS;
+  if (session.tty) return DEFAULT_MAX_TTY_SESSION_BUFFER_CHARS;
+  if (session.exposed) return DEFAULT_MAX_PIPE_SESSION_BUFFER_CHARS;
+  return session.initialPipeBufferChars ?? DEFAULT_MAX_PIPE_SESSION_BUFFER_CHARS;
 }
 
 function appendOutput(state: SessionManagerState, session: ExecSession, text: string): void {
   if (text.length === 0) return;
   const maxSessionBufferChars = sessionBufferLimit(state, session);
-  let raw = text;
-  if (!session.tty && raw.length > maxSessionBufferChars) {
-    const bounded = truncateToTail(raw, maxSessionBufferChars);
+  let output = session.tty ? text : normalizePipeOutput(text);
+  if (!session.tty && output.length > maxSessionBufferChars) {
+    const bounded = truncateToTail(output, maxSessionBufferChars);
     session.bufferStartOffset += session.buffer.length + bounded.removed;
     session.buffer = "";
-    raw = bounded.output;
+    output = bounded.output;
   }
-  const output = session.tty ? raw : normalizePipeOutput(raw);
   session.buffer += output;
   session.outputVersion += 1;
   if (session.buffer.length > maxSessionBufferChars * 2) {
@@ -468,7 +470,11 @@ function startExecSession(
     hooks: state.bridgeHooks,
   };
   if (signal) bridgeArgs.signal = signal;
-  const session = state.bridgeSessions.create(bridgeArgs);
+  const session: ExecSession = state.bridgeSessions.create(bridgeArgs);
+  session.initialPipeBufferChars = Math.min(
+    DEFAULT_MAX_PIPE_SESSION_BUFFER_CHARS,
+    Math.max(MAX_COMPLETED_SESSION_OUTPUT_CHARS, maxCharsForTokens(input.max_output_tokens)),
+  );
   state.sessions.set(session.id, session);
   rememberCommand(state, session.id, session.command);
   return session;

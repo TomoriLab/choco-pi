@@ -36,11 +36,12 @@ interface OutputSlice {
   endOffset: number;
 }
 
-function maxCharsForTokens(maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS): number {
+export function maxCharsForTokens(maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS): number {
   return Math.max(256, maxOutputTokens * 4);
 }
 
 function stripTerminalControlSequences(text: string): string {
+  if (!text.includes(ESCAPE)) return text;
   const withoutOscAndDcs = text.replace(OSC_SEQUENCE, "").replace(DCS_SEQUENCE, "");
   return withoutOscAndDcs
     .replace(CSI_SEQUENCE, "")
@@ -58,9 +59,8 @@ function sanitizeBinaryOutput(text: string): string {
 }
 
 export function normalizePipeOutput(text: string): string {
-  return sanitizeBinaryOutput(stripTerminalControlSequences(text))
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n");
+  const clean = sanitizeBinaryOutput(stripTerminalControlSequences(text));
+  return clean.includes("\r") ? clean.replace(/\r\n?/g, "\n") : clean;
 }
 
 export function renderTerminalOutput(text: string): string {

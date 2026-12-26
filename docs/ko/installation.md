@@ -15,6 +15,13 @@
 - **독립 실행형 `choco-pi` 명령**: arm64나 x64 macOS, 또는 x64나 arm64의 glibc 기반 Linux가 필요하고, `tar`, `curl`이나 `wget`, SHA-256 도구(`shasum`, `sha256sum`, `openssl` 중 하나)가 있어야 합니다. Node.js 24 이상과 pnpm `12.30.1`이 `PATH`에 있으면 그대로 쓰고, 없으면 설치 프로그램이 고정된 버전을 내려받습니다. Windows와 Alpine 같은 musl 기반 Linux는 지원하지 않습니다. Windows에서는 glibc 배포판을 설치한 WSL2를 쓰세요.
 - **Pi에 프로필 설치**: Node.js 24 이상, pnpm `12.30.1`(다른 버전은 쓸 수 없음), `1.11.0` 이상의 Pi `1.11.x`(`>=1.11.0 <1.12.0`)가 필요합니다. 이 범위는 이 체크아웃의 SDK 범위 `~1.11.0`과 같습니다. 고정된 Node.js와 pnpm을 mise로 설치하는 방법과 mise 없이 설치하는 방법은 [개발 환경](development.md#개발-환경)에 있습니다.
 
+### Linux 네이티브 도구
+
+두 설치 방식 모두 Linux x64와 arm64용 [네이티브 도구](../../VENDORED.md)를 포함합니다.
+`apply_patch`와 `view_image`에는 glibc 2.34 이상이 필요합니다. `exec_command`와 `write_stdin`이 사용하는 `exec_bridge`와 웹 검색용 `web_run`에는 glibc 2.39 이상이 필요합니다. `web_run`을 쓰려면 OpenSSL 3 라이브러리인 `libssl.so.3`과 `libcrypto.so.3`이 있어야 하며 [검색을 지원하는 공급자](authentication.md)에 로그인해야 합니다.
+
+`getconf GNU_LIBC_VERSION`으로 glibc 버전을 확인할 수 있습니다. glibc 버전이 낮으면 해당 환경에 맞게 빌드한 실행 파일을 한 디렉터리에 모으고 Pi를 시작하기 전에 `CHOCO_PI_RUST_BINARIES_DIR`을 그 경로로 지정하세요. `settings.json`의 `chocoPi.codex.tools.customRustBinariesDir`에 경로를 지정하면 그 설정이 환경 변수보다 우선합니다.
+
 ## 설치
 
 choco-pi는 두 가지 방법으로 설치할 수 있습니다. 어느 쪽이든 같은 프로필을 불러오며, 프로필을 실행하는 Pi와 상태를 저장하는 위치만 다릅니다. 한 컴퓨터에 둘 다 설치해도 됩니다.

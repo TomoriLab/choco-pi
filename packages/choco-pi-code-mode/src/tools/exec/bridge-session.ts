@@ -114,14 +114,15 @@ function emitChunks(
   hooks: BridgeSessionHooks,
   chunks: BridgeReadResponse["chunks"],
 ): boolean {
-  let emitted = false;
+  const previousSeq = session.lastSeq;
+  let output = "";
   for (const chunk of chunks ?? []) {
     if (chunk.seq <= session.lastSeq) continue;
-    hooks.onOutput(session, session.outputDecoders[chunk.stream].write(chunkToBytes(chunk.chunk)));
+    output += session.outputDecoders[chunk.stream].write(chunkToBytes(chunk.chunk));
     session.lastSeq = chunk.seq;
-    emitted = true;
   }
-  return emitted;
+  if (output.length > 0) hooks.onOutput(session, output);
+  return session.lastSeq !== previousSeq;
 }
 
 function noteExit(
@@ -167,6 +168,7 @@ function createSessionPoller(bridge: ExecBridgeClient): BridgeSessionRuntime["po
       max_bytes: maxBytes,
       wait_ms: waitMs,
     });
+    if (!hooks.isOwned(session)) return;
     noteDroppedChunks(session, hooks, response.chunks?.[0]?.seq);
     const receivedOutput = emitChunks(session, hooks, response.chunks);
     session.lastSeq = Math.max(session.lastSeq, response.nextSeq - 1);

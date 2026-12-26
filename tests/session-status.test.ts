@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -200,24 +200,16 @@ test("describePath reports missing files without throwing", () => {
 });
 
 test("describePath exposes symlink targets", async (context) => {
-  const directory = await mkdtemp(path.join(tmpdir(), "choco-pi-status-link-"));
+  const directory = await realpath(await mkdtemp(path.join(tmpdir(), "choco-pi-status-link-")));
   context.after(() => rm(directory, { recursive: true, force: true }));
-  const target = path.join(directory, "SYSTEM.md");
+  const target = path.join(directory, "prompt.md");
   const link = path.join(directory, "agent", "SYSTEM.md");
   await writeFile(target, "prompt");
-  await rm(path.dirname(link), { recursive: true, force: true });
-  const { mkdir } = await import("node:fs/promises");
-  await mkdir(path.dirname(link), { recursive: true });
+  await mkdir(path.dirname(link));
   await symlink(target, link);
 
-  const description = describePath(link, directory);
-  assert.match(description, /->/);
-  assert.ok(description.includes(displaySuffix(target)) || description.includes(target));
+  assert.equal(describePath(link, directory), `${path.join("agent", "SYSTEM.md")} -> prompt.md`);
 });
-
-function displaySuffix(filePath: string): string {
-  return filePath.split(path.sep).slice(-2).join("/");
-}
 
 test("lookupModelRecord returns baseUrl from the agent models store", async (context) => {
   const directory = await mkdtemp(path.join(tmpdir(), "choco-pi-status-models-"));
