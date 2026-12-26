@@ -179,6 +179,9 @@ function spawnCommand(
       if (hook.shell === "powershell") {
         args = ["-NoProfile", "-Command", command];
         command = process.platform === "win32" ? "powershell.exe" : "pwsh";
+      } else if (hook.shell === "bash") {
+        args = ["-c", command];
+        command = "bash";
       } else {
         args = ["-c", command];
         command = process.platform === "win32" ? "bash" : "sh";
