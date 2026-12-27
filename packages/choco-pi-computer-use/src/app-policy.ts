@@ -24,6 +24,10 @@ export interface DefaultBlockedApp {
   readonly reason: DefaultBlockReason;
 }
 
+export const LINUX_HELPER_APP_ID = "dev.choco-pi.computer-use";
+
+const HELPER_IDS: readonly string[] = [HELPER_BUNDLE_ID, LINUX_HELPER_APP_ID];
+
 export const DEFAULT_BLOCKED_APPS: readonly DefaultBlockedApp[] = [
   { bundleId: "com.apple.Terminal", name: "Terminal", reason: "terminal" },
   { bundleId: "com.googlecode.iterm2", name: "iTerm2", reason: "terminal" },
@@ -45,9 +49,89 @@ export const DEFAULT_BLOCKED_APPS: readonly DefaultBlockedApp[] = [
     name: "macOS authentication dialog",
     reason: "system_authentication",
   },
+  { bundleId: "org.gnome.Terminal", name: "GNOME Terminal", reason: "terminal" },
+  { bundleId: "org.gnome.Console", name: "GNOME Console", reason: "terminal" },
+  { bundleId: "org.gnome.Ptyxis", name: "Ptyxis", reason: "terminal" },
+  { bundleId: "org.kde.konsole", name: "Konsole", reason: "terminal" },
+  { bundleId: "kitty", name: "kitty", reason: "terminal" },
+  { bundleId: "Alacritty", name: "Alacritty", reason: "terminal" },
+  { bundleId: "org.wezfurlong.wezterm", name: "WezTerm", reason: "terminal" },
+  { bundleId: "foot", name: "foot", reason: "terminal" },
+  { bundleId: "dev.warp.Warp", name: "Warp", reason: "terminal" },
+  { bundleId: "terminator", name: "Terminator", reason: "terminal" },
+  { bundleId: "tilix", name: "Tilix", reason: "terminal" },
+  { bundleId: "org.keepassxc.KeePassXC", name: "KeePassXC", reason: "password_manager" },
+  { bundleId: "1password", name: "1Password", reason: "password_manager" },
+  {
+    bundleId: "org.gnome.seahorse.Application",
+    name: "Passwords and Keys",
+    reason: "password_manager",
+  },
+  { bundleId: "org.kde.kwalletmanager5", name: "KWalletManager", reason: "password_manager" },
+  {
+    bundleId: "polkit-gnome-authentication-agent-1",
+    name: "Polkit GNOME Authentication Agent",
+    reason: "system_authentication",
+  },
+  {
+    bundleId: "polkit-kde-authentication-agent-1",
+    name: "Polkit KDE Authentication Agent",
+    reason: "system_authentication",
+  },
+  {
+    bundleId: "org.kde.polkit-kde-authentication-agent-1",
+    name: "Polkit KDE Authentication Agent",
+    reason: "system_authentication",
+  },
+  {
+    bundleId: "hyprpolkitagent",
+    name: "Hyprland Polkit Agent",
+    reason: "system_authentication",
+  },
+  {
+    bundleId: "xfce-polkit",
+    name: "Xfce Polkit Agent",
+    reason: "system_authentication",
+  },
+  {
+    bundleId: "lxqt-policykit-agent",
+    name: "LXQt PolicyKit Agent",
+    reason: "system_authentication",
+  },
+  {
+    bundleId: "gcr-prompter",
+    name: "GNOME Keyring Prompt",
+    reason: "system_authentication",
+  },
+  {
+    bundleId: "pinentry",
+    name: "Pinentry",
+    reason: "system_authentication",
+  },
+  {
+    bundleId: "pinentry-gnome3",
+    name: "Pinentry GNOME",
+    reason: "system_authentication",
+  },
+  {
+    bundleId: "pinentry-qt",
+    name: "Pinentry Qt",
+    reason: "system_authentication",
+  },
+  {
+    bundleId: "pinentry-gtk-2",
+    name: "Pinentry GTK",
+    reason: "system_authentication",
+  },
+  {
+    bundleId: "kwalletd6",
+    name: "KDE Wallet Daemon",
+    reason: "system_authentication",
+  },
 ];
 
 const HOST_BUNDLE_ENV = "__CFBundleIdentifier";
+const FLATPAK_ID_ENV = "FLATPAK_ID";
 
 export interface AppBlock {
   reason: AppBlockReason;
@@ -65,7 +149,7 @@ const REASON_TEXT = {
   helper: "it is the computer-use helper",
   terminal: "it is a terminal emulator",
   password_manager: "it is a password manager",
-  system_authentication: "it is the macOS authentication dialog",
+  system_authentication: "it is a system authentication dialog",
   user_blocked: "it is in the user's blocked_apps list",
 } satisfies Record<AppBlockReason, string>;
 
@@ -196,9 +280,10 @@ export function replaceHostAncestryProbeForTest(probe: HostAncestryProbe): () =>
 }
 
 function hostBundleId(): string | undefined {
-  const value = process.env[HOST_BUNDLE_ENV]?.trim();
-  if (!value) return undefined;
-  return value;
+  const macHost = process.env[HOST_BUNDLE_ENV]?.trim();
+  if (macHost) return macHost;
+  const flatpakHost = process.env[FLATPAK_ID_ENV]?.trim();
+  return flatpakHost && flatpakHost.length > 0 ? flatpakHost : undefined;
 }
 
 function key(bundleId: string): string {
@@ -217,8 +302,8 @@ export function appBlockFor(target: { bundleId?: string; pid: number }): AppBloc
   if (!bundleId) return undefined;
   const host = hostBundleId();
   if (host && key(host) === key(bundleId)) return { reason: "host_app", matched: host };
-  if (key(bundleId) === key(HELPER_BUNDLE_ID))
-    return { reason: "helper", matched: HELPER_BUNDLE_ID };
+  const matchedHelper = HELPER_IDS.find((id) => key(id) === key(bundleId));
+  if (matchedHelper) return { reason: "helper", matched: matchedHelper };
   const settings = getAppPolicySettings();
   if (includesBundle(settings.blockedApps, bundleId))
     return { reason: "user_blocked", matched: bundleId };
@@ -246,7 +331,7 @@ export function effectiveAppBlocklist(): EffectiveAppBlocklist {
     if (bundleId && !includesBundle(bundleIds, bundleId)) bundleIds.push(bundleId);
   };
   add(hostBundleId());
-  add(HELPER_BUNDLE_ID);
+  for (const helperId of HELPER_IDS) add(helperId);
   for (const app of DEFAULT_BLOCKED_APPS)
     if (!includesBundle(settings.unblockedApps, app.bundleId)) add(app.bundleId);
   for (const bundleId of settings.blockedApps) add(bundleId);
@@ -283,7 +368,7 @@ export function appPolicyStatusLines(): string[] {
     `blocked_apps: ${settings.blockedApps.join(", ") || "none"}`,
     `unblocked_apps (user file only): ${lifted.map((app) => app.bundleId).join(", ") || "none"}`,
     `host app (never unblockable): ${hostBundle ?? `no ${HOST_BUNDLE_ENV}`}; ${ancestry}`,
-    `helper (never unblockable): ${HELPER_BUNDLE_ID}`,
+    `helper (never unblockable): ${HELPER_IDS.join(", ")}`,
   ];
   if (noEffect.length > 0)
     lines.push(

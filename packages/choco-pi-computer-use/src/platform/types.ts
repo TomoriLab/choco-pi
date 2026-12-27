@@ -9,6 +9,16 @@ export type NativeInputDelivery = "hid" | "pid";
 export type ActOutcome = "worked" | "didnt" | "unknown";
 export type PlatformRootKind = "window" | "menu" | "sheet" | "popover" | "dialog";
 
+export interface PlatformPortalDiagnostics {
+  remoteDesktop: boolean;
+  screenCast: boolean;
+  eis: boolean;
+  eiText: boolean;
+  persistMode: number;
+  appId?: string;
+  attributionMethod?: string;
+}
+
 export interface PlatformDiagnostics {
   protocolVersion: number;
   architectureVersion?: number;
@@ -24,6 +34,13 @@ export interface PlatformDiagnostics {
   arch?: string;
   accessibility?: boolean;
   screenRecording?: boolean;
+  remoteDesktop?: boolean;
+  displayServer?: "wayland" | "x11" | "virtual";
+  compositor?: string;
+  portal?: PlatformPortalDiagnostics;
+  gnomeExtension?: "enabled" | "disabled" | "not_installed" | "not_applicable";
+  virtualInputOptIn?: boolean;
+  sessionMode?: "live" | "virtual_output" | "virtual_compositor";
   extendedDelivery?: { available: boolean; reason?: string };
   offSpace?: { available: boolean; discoveryAvailable: boolean; reason?: string };
 }

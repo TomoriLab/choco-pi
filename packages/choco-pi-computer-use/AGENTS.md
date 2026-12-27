@@ -9,30 +9,32 @@ Independent hard fork of `@injaneity/pi-computer-use@0.5.0` maintained in choco-
 - Do not rename any tool (`find_roots`, `observe_ui`, `search_ui`, `expand_ui`, `inspect_ui`, `act_ui`, `read_text`, `wait_for`, `launch_browser`, `navigate_browser`, `evaluate_browser`) or change its schema without explicit authority.
 - No build step and no `dist/`. Pi loads `extensions/computer-use.ts` directly.
 - `typebox` (only `src/schema-bridge.ts`) and `@earendil-works/*` (including `pi-schema`, which owns validation) are host-provided peer dependencies. Exactly pin any other runtime dependency in this package's `package.json`; the root `pnpm-lock.yaml` installs it into this package's `node_modules/`.
-- Native helper installation is supported only on macOS. Keep Linux and Windows TypeScript backends dispatch-guarded; do not restore their native crates or build paths without an explicit support decision.
-- Keep `native/macos/*.swift`; no binaries are tracked. The installer compiles the helper for the host architecture on every install; never commit a built `bridge` or `prebuilt/` tree.
+- Native helper installation is supported on macOS and Linux. Keep the Windows TypeScript backend dispatch-guarded; do not restore a Windows native crate or build path without an explicit support decision.
+- Keep `native/macos/*.swift` and `native/linux/` (Rust crate + `assets/gnome-extension/extension.gjs` + `metadata.json`); no compiled binaries are tracked (`native/linux/target/` stays gitignored). The installer compiles the host helper on install (`swiftc` on macOS, `cargo build --release --locked` on Linux); never commit a built `bridge`, `linux-bridge`, or `prebuilt/` tree.
 
 ## Verification
 
-Static checks must not run the helper installer, codesign, register an app, install into `/Applications` or `~/Applications`, or trigger Accessibility/TCC prompts.
+Static checks must not run the helper installer, codesign, register an app, install into `/Applications`, `~/Applications`, `~/.local/share/applications`, or `~/.local/share/gnome-shell/extensions`, or trigger Accessibility/TCC/Portal prompts.
 
 ```bash
 cd packages/choco-pi-computer-use && ../../node_modules/.bin/tsrs --noEmit
 cd <repo root> && pnpm test packages/choco-pi-computer-use/tests/load.test.ts "packages/choco-pi-computer-use/e2e/**/*.test.ts"
+cd packages/choco-pi-computer-use/native/linux && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings
 ```
 
 Run test files with `pnpm test <file>`, never `node --test <file>`: only the runner gives each file a temporary home and profile, and a direct run can write to the real one.
 
-The `e2e/**/*.test.ts` files check the harness without a desktop, browser, or permission, and `pnpm test` runs them. A new one must do the same, or be gated behind an explicit variable. `e2e/run.ts` and `e2e/safety/run.ts` still need explicit desktop authorization.
+The `e2e/**/*.test.ts` files check the harness without a desktop, browser, or permission, and `pnpm test` runs them. A new one must do the same, or be gated behind an explicit variable. `e2e/run.ts` and `e2e/safety/run.ts` still need explicit desktop authorization; `e2e/safety/run-linux.ts` runs inside an isolated virtual Wayland compositor (`kwin_wayland --virtual` / `mutter --headless` / headless `sway`) without touching the live user desktop.
 
 To prove the build recipe without installing or signing anything, compile into a scratch directory:
 
 ```bash
 cd packages/choco-pi-computer-use
 node scripts/setup-helper.ts --build-only --out /tmp/choco-pi/<scratch>
+node scripts/setup-helper.ts --platform linux --build-only --out /tmp/choco-pi/<scratch>
 ```
 
-For an explicitly authorized manual installation on macOS only:
+For an explicitly authorized manual installation on macOS or Linux:
 
 ```bash
 cd packages/choco-pi-computer-use

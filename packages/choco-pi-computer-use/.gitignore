@@ -1,2 +1,3 @@
 # Helper binaries are built on install and never tracked.
 prebuilt/
+native/linux/target/

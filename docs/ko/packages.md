@@ -22,4 +22,4 @@
 | [`@choco-pi/code-mode`](../../packages/choco-pi-code-mode)                   | 1.0.0-alpha.1 | 모든 공급자용 Code Mode: `exec`, `apply_patch`, 셸 도구   |
 | [`@choco-pi/agents-md`](../../packages/choco-pi-agents-md)                   | 1.0.0-alpha.1 | 하위 디렉터리의 `AGENTS.md` 지침 불러오기                 |
 | [`@choco-pi/agent-browser`](../../packages/choco-pi-agent-browser)           | 1.0.0-alpha.1 | 네이티브 브라우저 자동화 도구                             |
-| [`@choco-pi/computer-use`](../../packages/choco-pi-computer-use)             | 1.0.0-alpha.1 | macOS 데스크톱 화면 확인과 조작                           |
+| [`@choco-pi/computer-use`](../../packages/choco-pi-computer-use)             | 1.0.0-alpha.1 | macOS 및 Linux 데스크톱 화면 확인과 조작                  |

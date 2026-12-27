@@ -8,6 +8,15 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isJsonObject, isString } from "../src/json.ts";
+import {
+  GNOME_EXTENSION_UUID,
+  LINUX_HELPER_APP_ID,
+  linuxDesktopEntryPath,
+  linuxGnomeExtensionDir,
+  linuxHelperPath,
+  linuxHelperSourceHashPath,
+} from "../src/platform/linux/helper-path.ts";
+import { linuxHelperSourceHash } from "../src/platform/linux/helper-source.ts";
 import { resolveMacosHelperAppPath } from "../src/platform/macos/helper-path.ts";
 import {
   helperSourceHash,
@@ -32,11 +41,14 @@ function parseOptions(argv: string[]) {
   return parseArgs({
     args: argv,
     options: {
+      platform: { type: "string" },
       runtime: { type: "boolean" },
       "allow-adhoc-update": { type: "boolean" },
       arch: { type: "string" },
       "build-only": { type: "boolean" },
       out: { type: "string" },
+      "install-gnome-extension": { type: "boolean" },
+      "uninstall-gnome-extension": { type: "boolean" },
     },
     strict: true,
   }).values;
@@ -485,12 +497,168 @@ async function buildHelper(
   );
 }
 
-async function setup(): Promise<void> {
-  if (process.platform !== "darwin") {
-    throw new Error("This choco-pi fork supports helper installation on macOS only.");
+async function assertLinuxBuildToolsAvailable(): Promise<void> {
+  const cargo = await commandOutput("which", ["cargo"]).catch(() => "");
+  if (!cargo.trim()) {
+    throw new Error(
+      "Building the Linux pi-computer-use helper requires `cargo` (Rust >= 1.89). Install Rust via rustup or your distribution package manager, then retry.",
+    );
+  }
+  const clang = await commandOutput("which", ["clang"]).catch(() => "");
+  if (!clang.trim()) {
+    throw new Error(
+      "Building the Linux pi-computer-use helper requires `clang` (libclang) for PipeWire bindings. Install clang/libclang-dev (Debian/Ubuntu: `sudo apt install clang libclang-dev libpipewire-0.3-dev pkg-config`, Fedora: `sudo dnf install clang-devel pipewire-devel pkgconf-pkg-config`, Arch: `sudo pacman -S clang pipewire pkgconf`).",
+    );
+  }
+  const hasPipewire = await execFile("pkg-config", ["--exists", "libpipewire-0.3"])
+    .then(() => true)
+    .catch(() => false);
+  if (!hasPipewire) {
+    throw new Error(
+      "Building the Linux pi-computer-use helper requires `libpipewire-0.3` development headers (`pkg-config --exists libpipewire-0.3` failed). Install libpipewire-0.3-dev (Debian/Ubuntu), pipewire-devel (Fedora), or pipewire (Arch).",
+    );
+  }
+}
+
+async function buildLinuxHelper(outputPath: string, scratchDir: string): Promise<void> {
+  const manifestPath = path.join(rootDir, "native", "linux", "Cargo.toml");
+  if (!(await exists(manifestPath))) {
+    throw new Error(`Linux native helper manifest not found at ${manifestPath}`);
+  }
+  await assertLinuxBuildToolsAvailable();
+  const targetDir = path.join(scratchDir, "cargo-target");
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  const startedAt = Date.now();
+  console.log("[pi-computer-use] compiling Linux helper with cargo build --release --locked...");
+  await run("cargo", [
+    "build",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    manifestPath,
+    "--target-dir",
+    targetDir,
+    "--bin",
+    "linux-bridge",
+  ]);
+  const builtBinary = path.join(targetDir, "release", "linux-bridge");
+  await fs.copyFile(builtBinary, outputPath);
+  await fs.chmod(outputPath, 0o755);
+  console.log(
+    `[pi-computer-use] compiled ${outputPath} in ${Math.round((Date.now() - startedAt) / 1000)} s`,
+  );
+}
+
+async function writeLinuxDesktopEntry(helperBinaryPath: string): Promise<string> {
+  const desktopPath = linuxDesktopEntryPath();
+  await fs.mkdir(path.dirname(desktopPath), { recursive: true });
+  const content = [
+    "[Desktop Entry]",
+    "Type=Application",
+    "Version=1.0",
+    "Name=choco-pi Computer Use Helper",
+    "Comment=Local desktop automation bridge for choco-pi",
+    `Exec=${helperBinaryPath} serve`,
+    "Terminal=false",
+    "NoDisplay=true",
+    "Categories=Utility;",
+    "",
+  ].join("\n");
+  await fs.writeFile(desktopPath, content, "utf8");
+  return desktopPath;
+}
+
+async function installLinuxGnomeExtension(): Promise<void> {
+  const extensionDir = linuxGnomeExtensionDir();
+  const assetsDir = path.join(rootDir, "native", "linux", "assets", "gnome-extension");
+  const [source, metadata] = await Promise.all([
+    fs.readFile(path.join(assetsDir, "extension.gjs"), "utf8"),
+    fs.readFile(path.join(assetsDir, "metadata.json"), "utf8"),
+  ]);
+  await fs.mkdir(extensionDir, { recursive: true });
+  await Promise.all([
+    fs.writeFile(path.join(extensionDir, "extension.js"), source, "utf8"),
+    fs.writeFile(path.join(extensionDir, "metadata.json"), metadata, "utf8"),
+  ]);
+  await execFile("gnome-extensions", ["enable", GNOME_EXTENSION_UUID]).catch(() => undefined);
+  console.log(
+    `[pi-computer-use] installed GNOME Shell extension (${GNOME_EXTENSION_UUID}) at ${extensionDir}`,
+  );
+}
+
+async function uninstallLinuxGnomeExtension(): Promise<void> {
+  const extensionDir = linuxGnomeExtensionDir();
+  await execFile("gnome-extensions", ["disable", GNOME_EXTENSION_UUID]).catch(() => undefined);
+  await fs.rm(extensionDir, { recursive: true, force: true });
+  console.log(
+    `[pi-computer-use] removed GNOME Shell extension (${GNOME_EXTENSION_UUID}) from ${extensionDir}`,
+  );
+}
+
+async function setupLinux(options: ReturnType<typeof parseOptions>): Promise<void> {
+  if (options["install-gnome-extension"] === true) {
+    await installLinuxGnomeExtension();
+    return;
+  }
+  if (options["uninstall-gnome-extension"] === true) {
+    await uninstallLinuxGnomeExtension();
+    return;
+  }
+  const arch = normalizeArch(options.arch ?? process.arch);
+  if (options.arch !== undefined && arch !== normalizeArch(process.arch)) {
+    throw new Error(
+      `Cross-compiling the Linux helper for ${arch} on ${process.arch} is unsupported; build on the target architecture.`,
+    );
+  }
+  const sourceHash = await linuxHelperSourceHash(arch, rootDir);
+  if (options["build-only"] === true) {
+    if (options.out === undefined) throw new Error("--build-only requires --out <dir>.");
+    const outPath = path.join(path.resolve(options.out), "linux-bridge");
+    const scratchDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-computer-use-linux-build-"));
+    try {
+      await buildLinuxHelper(outPath, scratchDir);
+    } finally {
+      await fs.rm(scratchDir, { force: true, recursive: true }).catch(() => {});
+    }
+    console.log(
+      `[pi-computer-use] built ${outPath} (source.sha256 ${sourceHash}); nothing installed`,
+    );
+    return;
+  }
+  if (options.out !== undefined) throw new Error("--out is only valid with --build-only.");
+
+  const helperBinaryPath = linuxHelperPath();
+  const hashPath = linuxHelperSourceHashPath();
+  const existingHash = await fs.readFile(hashPath, "utf8").catch(() => undefined);
+  if (existingHash?.trim() === sourceHash && (await exists(helperBinaryPath))) {
+    const desktopPath = await writeLinuxDesktopEntry(helperBinaryPath);
+    console.log(
+      `[pi-computer-use] Linux helper (${arch}) already current at ${helperBinaryPath} (desktop entry: ${desktopPath}, app_id: ${LINUX_HELPER_APP_ID})`,
+    );
+    return;
   }
 
-  const options = parseOptions(process.argv.slice(2));
+  const scratchDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-computer-use-linux-build-"));
+  try {
+    const builtPath = path.join(scratchDir, "linux-bridge");
+    await buildLinuxHelper(builtPath, scratchDir);
+    await fs.mkdir(path.dirname(helperBinaryPath), { recursive: true });
+    await fs.copyFile(builtPath, helperBinaryPath);
+    await fs.chmod(helperBinaryPath, 0o755);
+    await fs.writeFile(hashPath, `${sourceHash}\n`, "utf8");
+    const desktopPath = await writeLinuxDesktopEntry(helperBinaryPath);
+    console.log(
+      `[pi-computer-use] built and installed Linux helper (${arch}) at ${helperBinaryPath} (desktop entry: ${desktopPath})`,
+    );
+  } finally {
+    await fs.rm(scratchDir, { force: true, recursive: true }).catch(() => {});
+  }
+}
+
+async function setupMacos(options: ReturnType<typeof parseOptions>): Promise<void> {
+  if (process.platform !== "darwin") {
+    throw new Error("Building the macOS helper requires a macOS host.");
+  }
   const arch = normalizeArch(options.arch ?? process.arch);
   if (options.arch !== undefined && arch !== normalizeArch(process.arch)) {
     console.warn(
@@ -540,6 +708,24 @@ async function setup(): Promise<void> {
     await fs.rm(scratchDir, { force: true, recursive: true }).catch(() => {});
   }
   console.log(`[pi-computer-use] built and installed helper app (${arch}) at ${helperAppPath}`);
+}
+
+async function setup(): Promise<void> {
+  const options = parseOptions(process.argv.slice(2));
+  const targetPlatform =
+    options.platform ?? (process.platform === "darwin" ? "macos" : process.platform);
+  if (targetPlatform === "linux") {
+    if (process.platform !== "linux") {
+      throw new Error("Building the Linux helper requires a Linux host.");
+    }
+    await setupLinux(options);
+    return;
+  }
+  if (targetPlatform === "macos" || targetPlatform === "darwin") {
+    await setupMacos(options);
+    return;
+  }
+  throw new Error(`Unsupported platform '${targetPlatform}'. Supported: macos, linux.`);
 }
 
 async function isMainModule(): Promise<boolean> {

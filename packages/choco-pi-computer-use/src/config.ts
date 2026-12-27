@@ -6,6 +6,10 @@ import type { RuntimeValue } from "@choco-pi/shared/runtime-values";
 import { isJsonObject, isNumber, isString, type JsonField } from "./json.ts";
 import { currentSessionScope, type SessionScope } from "./runtime.ts";
 
+export type WaylandVirtualInputMode = "off" | "opt_in";
+export type LinuxSessionMode = "live" | "virtual_output" | "virtual_compositor";
+export type VirtualCompositorKind = "auto" | "kwin" | "mutter" | "sway";
+
 export interface ComputerUseConfig {
   browser_use: boolean;
   headless: boolean;
@@ -15,6 +19,9 @@ export interface ComputerUseConfig {
   foreground_prompt: ForegroundPromptMode;
   restore_focus: boolean;
   background_delivery: BackgroundDeliveryMode;
+  wayland_virtual_input: WaylandVirtualInputMode;
+  linux_session_mode: LinuxSessionMode;
+  virtual_compositor: VirtualCompositorKind;
 }
 
 export interface ComputerUseConfigSource {
@@ -58,6 +65,9 @@ const DEFAULT_CONFIG: ComputerUseConfig = {
   foreground_prompt: "ask",
   restore_focus: true,
   background_delivery: "standard",
+  wayland_virtual_input: "off",
+  linux_session_mode: "live",
+  virtual_compositor: "auto",
 };
 
 let activeConfig: ComputerUseConfig = { ...DEFAULT_CONFIG, foreground_grant: [] };
@@ -72,6 +82,9 @@ let activeLoadedConfig: LoadedComputerUseConfig = {
 export const BLOCKED_APPS_ENV = "PI_COMPUTER_USE_BLOCKED_APPS";
 export const UNBLOCKED_APPS_ENV = "PI_COMPUTER_USE_UNBLOCKED_APPS";
 export const BACKGROUND_DELIVERY_ENV = "PI_COMPUTER_USE_BACKGROUND_DELIVERY";
+export const WAYLAND_VIRTUAL_INPUT_ENV = "PI_COMPUTER_USE_WAYLAND_VIRTUAL_INPUT";
+export const LINUX_SESSION_MODE_ENV = "PI_COMPUTER_USE_LINUX_SESSION_MODE";
+export const VIRTUAL_COMPOSITOR_ENV = "PI_COMPUTER_USE_VIRTUAL_COMPOSITOR";
 
 function parseBoolean(value: JsonField): boolean | undefined {
   if (value === true || value === false) return value;
@@ -125,6 +138,39 @@ function parseBackgroundDelivery(value: JsonField): BackgroundDeliveryMode | und
   return normalized === "standard" || normalized === "extended" ? normalized : undefined;
 }
 
+function parseWaylandVirtualInput(value: JsonField): WaylandVirtualInputMode | undefined {
+  if (!isString(value)) return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "off" || normalized === "disabled" || normalized === "false") return "off";
+  if (normalized === "opt_in" || normalized === "opt-in") return "opt_in";
+  return undefined;
+}
+
+function parseLinuxSessionMode(value: JsonField): LinuxSessionMode | undefined {
+  if (!isString(value)) return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (
+    normalized === "live" ||
+    normalized === "virtual_output" ||
+    normalized === "virtual_compositor"
+  )
+    return normalized;
+  return undefined;
+}
+
+function parseVirtualCompositor(value: JsonField): VirtualCompositorKind | undefined {
+  if (!isString(value)) return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (
+    normalized === "auto" ||
+    normalized === "kwin" ||
+    normalized === "mutter" ||
+    normalized === "sway"
+  )
+    return normalized;
+  return undefined;
+}
+
 function parseForegroundPrompt(value: JsonField): ForegroundPromptMode | undefined {
   if (isString(value)) {
     const normalized = value.trim().toLowerCase();
@@ -158,6 +204,12 @@ function normalizePartial(raw: RuntimeValue): Partial<ComputerUseConfig> {
   if (restoreFocus !== undefined) out.restore_focus = restoreFocus;
   const backgroundDelivery = parseBackgroundDelivery(source.background_delivery);
   if (backgroundDelivery !== undefined) out.background_delivery = backgroundDelivery;
+  const waylandVirtualInput = parseWaylandVirtualInput(source.wayland_virtual_input);
+  if (waylandVirtualInput !== undefined) out.wayland_virtual_input = waylandVirtualInput;
+  const linuxSessionMode = parseLinuxSessionMode(source.linux_session_mode);
+  if (linuxSessionMode !== undefined) out.linux_session_mode = linuxSessionMode;
+  const virtualCompositor = parseVirtualCompositor(source.virtual_compositor);
+  if (virtualCompositor !== undefined) out.virtual_compositor = virtualCompositor;
   return out;
 }
 
@@ -204,6 +256,12 @@ function readEnv(): Partial<ComputerUseConfig> {
   if (restoreFocus !== undefined) out.restore_focus = restoreFocus;
   const backgroundDelivery = parseBackgroundDelivery(process.env[BACKGROUND_DELIVERY_ENV]);
   if (backgroundDelivery !== undefined) out.background_delivery = backgroundDelivery;
+  const waylandVirtualInput = parseWaylandVirtualInput(process.env[WAYLAND_VIRTUAL_INPUT_ENV]);
+  if (waylandVirtualInput !== undefined) out.wayland_virtual_input = waylandVirtualInput;
+  const linuxSessionMode = parseLinuxSessionMode(process.env[LINUX_SESSION_MODE_ENV]);
+  if (linuxSessionMode !== undefined) out.linux_session_mode = linuxSessionMode;
+  const virtualCompositor = parseVirtualCompositor(process.env[VIRTUAL_COMPOSITOR_ENV]);
+  if (virtualCompositor !== undefined) out.virtual_compositor = virtualCompositor;
   return out;
 }
 

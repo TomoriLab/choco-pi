@@ -1,0 +1,7 @@
+{
+  "uuid": "computer-use@choco-pi.dev",
+  "name": "choco-pi Computer Use Window Bridge",
+  "description": "Opt-in D-Bus bridge exposing window metadata, focus restore, and an activity indicator for choco-pi-computer-use on GNOME Wayland.",
+  "shell-version": ["46", "47", "48", "49", "50"],
+  "version": 1
+}

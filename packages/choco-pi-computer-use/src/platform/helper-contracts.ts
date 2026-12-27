@@ -303,6 +303,19 @@ export function decodeFrontmostResponse(value: JsonField): HelperFrontmostRespon
   return decodeHelperResult("getFrontmost", value, isFrontmostResponse);
 }
 
+const platformPortalDiagnosticsSchema = obj(
+  {
+    remoteDesktop: bool(),
+    screenCast: bool(),
+    eis: bool(),
+    eiText: bool(),
+    persistMode: num(),
+    appId: opt(str()),
+    attributionMethod: opt(str()),
+  },
+  { open: true },
+);
+
 const platformDiagnosticsSchema = obj(
   {
     protocolVersion: num(),
@@ -319,6 +332,13 @@ const platformDiagnosticsSchema = obj(
     arch: opt(str()),
     accessibility: opt(bool()),
     screenRecording: opt(bool()),
+    remoteDesktop: opt(bool()),
+    displayServer: opt(oneOf(["wayland", "x11", "virtual"])),
+    compositor: opt(str()),
+    portal: opt(platformPortalDiagnosticsSchema),
+    gnomeExtension: opt(oneOf(["enabled", "disabled", "not_installed", "not_applicable"])),
+    virtualInputOptIn: opt(bool()),
+    sessionMode: opt(oneOf(["live", "virtual_output", "virtual_compositor"])),
     extendedDelivery: opt(obj({ available: bool(), reason: opt(str()) }, { open: true })),
     offSpace: opt(
       obj({ available: bool(), discoveryAvailable: bool(), reason: opt(str()) }, { open: true }),

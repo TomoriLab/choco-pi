@@ -1,10 +1,12 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export type PermissionAttribution = "helper-app" | "caller";
-export type PermissionKind = "accessibility" | "screenRecording";
+export type PermissionKind = "accessibility" | "screenRecording" | "remoteDesktop";
 
 export interface PermissionSource {
   attribution: PermissionAttribution;
+  attributionMethod?: string;
+  appId?: string;
   pid?: number;
   parentPid?: number;
   executablePath?: string;
@@ -16,7 +18,9 @@ export interface PermissionSource {
 export interface PermissionStatus {
   accessibility: boolean;
   screenRecording: boolean;
+  remoteDesktop?: boolean;
   screenRecordingPreflight?: boolean;
+  gnomeExtension?: "enabled" | "disabled" | "not_installed" | "not_applicable";
   source?: PermissionSource;
 }
 
@@ -48,7 +52,7 @@ function throwIfAborted(signal?: AbortSignal): void {
 }
 
 function granted(status: PermissionStatus, kind: PermissionKind): boolean {
-  return status[kind];
+  return status[kind] === true;
 }
 
 function allGranted(status: PermissionStatus, kinds: PermissionKindCopy[]): boolean {

@@ -26,10 +26,13 @@ import {
   getSessionDenials,
   getSessionForegroundPromptMode,
   getSessionGrants,
+  LINUX_SESSION_MODE_ENV,
   loadComputerUseConfig,
   runWithComputerUseConfig,
   sessionGrantGeneration,
   UNBLOCKED_APPS_ENV,
+  VIRTUAL_COMPOSITOR_ENV,
+  WAYLAND_VIRTUAL_INPUT_ENV,
   type BackgroundDeliveryMode,
   type ComputerUseConfigSource,
   type ForegroundPromptMode,
@@ -42,6 +45,10 @@ import {
 import { isActivePlatformBackend } from "../src/platform/index.ts";
 import { linuxBackend } from "../src/platform/linux/backend.ts";
 import { hasLinuxHelperExecutable } from "../src/platform/linux/helper.ts";
+import {
+  manageLinuxGnomeExtension,
+  resetLinuxPortalSession,
+} from "../src/platform/linux/permissions.ts";
 import { hostParams } from "../src/schema-bridge.ts";
 import { boundToolError } from "../src/output.ts";
 import {
@@ -426,6 +433,31 @@ function configSourceStatus(source: ComputerUseConfigSource): string {
   return source.exists ? "loaded" : "not found";
 }
 
+function linuxStatusLines(): string[] {
+  const loaded = getLoadedComputerUseConfig();
+  const diagnostics = runtimeState.helperDiagnostics;
+  const lines = [
+    `wayland_virtual_input: ${loaded.config.wayland_virtual_input} (env: ${WAYLAND_VIRTUAL_INPUT_ENV})`,
+    `linux_session_mode: ${loaded.config.linux_session_mode} (env: ${LINUX_SESSION_MODE_ENV})`,
+    `virtual_compositor: ${loaded.config.virtual_compositor} (env: ${VIRTUAL_COMPOSITOR_ENV})`,
+  ];
+  if (!diagnostics) return lines;
+  if (diagnostics.displayServer || diagnostics.compositor) {
+    lines.push(
+      `linux display: ${diagnostics.displayServer ?? "unknown"} (${diagnostics.compositor ?? "unknown"})`,
+    );
+  }
+  if (diagnostics.portal) {
+    lines.push(
+      `portal: remote_desktop=${diagnostics.portal.remoteDesktop}, screencast=${diagnostics.portal.screenCast}, eis=${diagnostics.portal.eis}, ei_text=${diagnostics.portal.eiText}, app_id=${diagnostics.portal.appId ?? "none"}`,
+    );
+  }
+  if (diagnostics.gnomeExtension && diagnostics.gnomeExtension !== "not_applicable") {
+    lines.push(`gnome_extension: ${diagnostics.gnomeExtension}`);
+  }
+  return lines;
+}
+
 function formatConfigStatus(): string {
   const loaded = getLoadedComputerUseConfig();
   const sessionMode = getSessionForegroundPromptMode();
@@ -438,6 +470,7 @@ function formatConfigStatus(): string {
       ? [`${UNBLOCKED_APPS_ENV} (ignored: the environment cannot unblock apps)`]
       : []),
   ];
+  const linuxLines = isActivePlatformBackend(linuxBackend) ? linuxStatusLines() : [];
   return [
     "pi-computer-use configuration",
     `browser_use: ${loaded.config.browser_use ? "enabled" : "disabled"}`,
@@ -448,6 +481,7 @@ function formatConfigStatus(): string {
     `foreground_prompt: ${foregroundPromptMode()}${sessionMode ? " (set for this session)" : ""}`,
     `restore_focus: ${loaded.config.restore_focus ? "enabled" : "disabled"}`,
     backgroundDeliveryStatus(loaded.config.background_delivery),
+    ...linuxLines,
     `session grants: ${getSessionGrants().join(", ") || "none"}`,
     `session denials: ${getSessionDenials().join(", ") || "none"}`,
     "Change the prompt mode with /computer-use grant ask|always|off.",
@@ -482,6 +516,39 @@ export async function runComputerUseCommand(
   return runWithComputerUseConfig(loaded, async () => computerUseCommand(args));
 }
 
+type GnomeExtensionOp = "status" | "install" | "uninstall";
+
+function gnomeExtensionOp(words: string[]): GnomeExtensionOp | undefined {
+  if (words.length !== 2 || words[0] !== "gnome-extension") return undefined;
+  const op = words[1];
+  return op === "status" || op === "install" || op === "uninstall" ? op : undefined;
+}
+
+async function runLinuxSubcommand(
+  words: string[],
+): Promise<{ message: string; level: "info" | "warning" | "error" } | undefined> {
+  if (words.length === 2 && words[0] === "portal" && words[1] === "reset") {
+    if (!isActivePlatformBackend(linuxBackend)) {
+      return { message: "portal reset is only supported on Linux.", level: "warning" };
+    }
+    const result = await resetLinuxPortalSession();
+    return {
+      message: `Portal session reset: ${JSON.stringify(result)}`,
+      level: "info",
+    };
+  }
+  const op = gnomeExtensionOp(words);
+  if (!op) return undefined;
+  if (!isActivePlatformBackend(linuxBackend)) {
+    return { message: "gnome-extension commands are only supported on Linux.", level: "warning" };
+  }
+  const result = await manageLinuxGnomeExtension(op);
+  return {
+    message: `GNOME Shell extension (${op}): ${JSON.stringify(result)}`,
+    level: "info",
+  };
+}
+
 async function computerUseCommand(
   args: string,
 ): Promise<{ message: string; level: "info" | "warning" | "error" }> {
@@ -491,8 +558,16 @@ async function computerUseCommand(
     .split(/\s+/)
     .filter((word) => word.length > 0);
   if (words.length === 0) return { message: formatConfigStatus(), level: "info" };
+  const linuxResult = await runLinuxSubcommand(words);
+  if (linuxResult) return linuxResult;
   const mode = promptModeArgument(words);
-  if (!mode) return { message: "Usage: /computer-use [grant ask|always|off]", level: "error" };
+  if (!mode) {
+    return {
+      message:
+        "Usage: /computer-use [grant ask|always|off | portal reset | gnome-extension status|install|uninstall]",
+      level: "error",
+    };
+  }
   const persisted = await setForegroundPromptMode(mode);
   return {
     message: `foreground_prompt: ${mode} for this session (${PROMPT_MODE_EFFECTS[mode]}); ${describePersist(persisted)}.`,

@@ -22,4 +22,4 @@ The profile loads the 17 local packages in this table. The agent directory's `se
 | [`@choco-pi/code-mode`](../../packages/choco-pi-code-mode)                   | 1.0.0-alpha.1 | Universal Code Mode: `exec`, `apply_patch`, and shell tools for every provider |
 | [`@choco-pi/agents-md`](../../packages/choco-pi-agents-md)                   | 1.0.0-alpha.1 | Loading of `AGENTS.md` instructions from subdirectories                        |
 | [`@choco-pi/agent-browser`](../../packages/choco-pi-agent-browser)           | 1.0.0-alpha.1 | Native browser automation tools                                                |
-| [`@choco-pi/computer-use`](../../packages/choco-pi-computer-use)             | 1.0.0-alpha.1 | macOS desktop inspection and interaction                                       |
+| [`@choco-pi/computer-use`](../../packages/choco-pi-computer-use)             | 1.0.0-alpha.1 | macOS and Linux desktop inspection and interaction                             |

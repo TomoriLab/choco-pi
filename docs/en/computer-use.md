@@ -1,16 +1,15 @@
-# Set up computer use (macOS)
+# Set up computer use (macOS and Linux)
 
 [한국어](../ko/computer-use.md)
 
-This page covers installing the native helper that the computer-use tools need, granting its macOS permissions, configuring it, and removing it.
+This page covers installing the native helper that the computer-use tools need, granting desktop permissions, configuring it, and removing it.
 
-The computer-use tools (`observe_ui`, `act_ui`, and related tools) work through a native helper app, `pi-computer-use.app`, which reads accessibility trees, captures windows, and delivers input. The repository contains no helper binary. On every install, the setup script compiles the Swift sources in `packages/choco-pi-computer-use/native/macos` for your Mac's architecture; it downloads nothing. The helper cannot be installed on other operating systems.
+The computer-use tools (`observe_ui`, `act_ui`, and related tools) work through a native Protocol 8 helper daemon (`pi-computer-use.app` on macOS, `linux-bridge` on Linux), which reads accessibility trees, captures windows, and delivers input. The repository contains no helper binary. On every install, the setup script compiles the native sources for your host (`packages/choco-pi-computer-use/native/macos` with Swift on macOS, `packages/choco-pi-computer-use/native/linux` with Rust on Linux); it downloads no prebuilt binaries. Windows remains unsupported.
 
 ## Requirements
 
-- macOS 14 or later
-- An interactive Pi session for the first permission grant
-- Xcode or the Command Line Tools, which provide `xcrun swiftc` (`xcode-select --install`)
+- **macOS**: macOS 14 or later, an interactive Pi session for the first permission grant, and Xcode or Command Line Tools (`xcode-select --install`) providing `xcrun swiftc`.
+- **Linux**: Wayland (GNOME, KDE Plasma 6, Hyprland, Sway/wlroots, niri, COSMIC) or X11, AT-SPI2 accessibility, XDG Desktop Portals (`RemoteDesktop` and `ScreenCast` with PipeWire/EIS on Wayland), plus `cargo`, `clang`, and `libpipewire-0.3` development headers (`pkg-config --exists libpipewire-0.3`) to compile the helper from source.
 
 ## 1. Install the helper
 
@@ -128,6 +127,20 @@ Extended delivery relies on undocumented macOS interfaces and has been measured 
 Any source can add apps with `blocked_apps`, and a block added there always applies. Only `unblocked_apps` in the user file can lift a built-in block. The project file and the environment cannot unblock anything: such an entry is ignored, and `/computer-use` lists it as ignored. The app hosting Pi and the helper can never be unblocked. Bundle IDs match exactly, ignoring case; there are no wildcards. A terminal that reaches Pi through a detached `tmux` or `screen` server, or over SSH, is not one of Pi's parent processes, so only its bundle ID protects it: add an unlisted terminal to `blocked_apps`.
 
 File edits take effect on the next tool call; environment variables are read when Pi starts. `/computer-use` shows the active settings and this session's grants. `/computer-use grant ask|always|off` sets `foreground_prompt` for the current session and saves it to the user file.
+
+## Linux setup and permissions
+
+On Linux, `node packages/choco-pi-computer-use/scripts/setup-helper.ts --platform linux` compiles `native/linux` with `cargo build --release --locked`, installs `linux-bridge` under `~/.pi/agent/helpers/pi-computer-use/linux-bridge` (or `$CHOCO_PI_HOME/agent/helpers/pi-computer-use/linux-bridge` in standalone installs), records `source.sha256`, and writes `~/.local/share/applications/dev.choco-pi.computer-use.desktop`. Pass `--build-only --out <dir>` to compile into a scratch directory without installing anything.
+
+- **DE permission attribution**: Pi starts `linux-bridge` inside a `systemd-run --user --scope` unit named `app-dev.choco\x2dpi.computer\x2duse-<id>.scope` when user systemd is available so XDG Desktop Portals and desktop permission settings attribute grants to `dev.choco-pi.computer-use`.
+- **Wayland portals and kill-switch**: Live Wayland capture and input use XDG `RemoteDesktop` + `ScreenCast` + PipeWire + `libei`/EIS with persisted restore tokens (`$XDG_STATE_HOME/choco-pi/computer-use-portal-token.json`, mode `0600`). Tokens survive helper shutdown. Run `/computer-use portal reset` to clear the active portal session and saved token. When `GlobalShortcuts` is available, `<Super><Ctrl>Escape` cancels active actions.
+- **Optional GNOME Shell extension**: GNOME Wayland exposes limited window metadata over AT-SPI2 alone. Run `/computer-use gnome-extension install` (or `setup-helper.ts --platform linux --install-gnome-extension`) to install the opt-in `computer-use@choco-pi.dev` extension (GNOME 46–50) for full window geometry, focus restore, and a top-bar activity indicator. Use `/computer-use gnome-extension status` or `uninstall` to inspect or remove it.
+- **Virtual KWin** reads the helper's `org.kde.KWin.ScreenShot2` permission from a private desktop entry. The entry and sockets are removed when the virtual session stops. A failed virtual capture never falls back to a frame from the host portal.
+- **Wayland cursor** marks the last foreground pointer action on compositors that support layer-shell when `cursor_overlay` is enabled. The marker lets clicks through and disappears after eight seconds or when the session ends.
+- **Linux configuration keys**:
+  - `wayland_virtual_input` (`PI_COMPUTER_USE_WAYLAND_VIRTUAL_INPUT`): `"off"` (default) or `"opt_in"`. Opt-in allows `zwlr_virtual_pointer_v1` / `zwp_virtual_keyboard_v1` fallback on wlroots compositors without EIS, still gated by foreground grants. `/dev/uinput` is never used.
+  - `linux_session_mode` (`PI_COMPUTER_USE_LINUX_SESSION_MODE`): `"live"` (default), `"virtual_output"` (XDG `ScreenCast` virtual monitor), or `"virtual_compositor"` (isolated headless compositor + private D-Bus/AT-SPI2).
+  - `virtual_compositor` (`PI_COMPUTER_USE_VIRTUAL_COMPOSITOR`): `"auto"` (default), `"kwin"`, `"mutter"`, or `"sway"`.
 
 ## Remove the helper
 

@@ -1,16 +1,15 @@
-# computer use 설정하기 (macOS)
+# computer use 설정하기 (macOS 및 Linux)
 
 [English](../en/computer-use.md)
 
-이 페이지는 computer-use 도구에 필요한 네이티브 helper를 설치하고, macOS 권한을 주고, 설정하고, 제거하는 방법을 설명합니다.
+이 페이지는 computer-use 도구에 필요한 네이티브 helper를 설치하고, 데스크톱 권한을 부여하고, 설정하고, 제거하는 방법을 설명합니다.
 
-computer-use 도구(`observe_ui`, `act_ui` 등)는 네이티브 helper 앱인 `pi-computer-use.app`을 거쳐 동작합니다. helper는 접근성 트리를 읽고, 창을 캡처하고, 입력을 전달합니다. 저장소에는 helper 바이너리가 들어 있지 않습니다. 설치 스크립트가 설치할 때마다 `packages/choco-pi-computer-use/native/macos`의 Swift 소스를 이 Mac의 아키텍처에 맞게 컴파일하며, 따로 내려받는 파일은 없습니다. macOS 외의 운영체제에는 helper를 설치할 수 없습니다.
+computer-use 도구(`observe_ui`, `act_ui` 등)는 네이티브 Protocol 8 helper 데몬(macOS는 `pi-computer-use.app`, Linux는 `linux-bridge`)을 거쳐 동작합니다. helper는 접근성 트리를 읽고, 창을 캡처하고, 입력을 전달합니다. 저장소에는 helper 바이너리가 들어 있지 않습니다. 설치 스크립트가 실행 환경의 소스를 직접 컴파일하며(macOS는 `packages/choco-pi-computer-use/native/macos`의 Swift 소스, Linux는 `packages/choco-pi-computer-use/native/linux`의 Rust 소스) 미리 빌드된 바이너리는 내려받지 않습니다. Windows는 지원하지 않습니다.
 
 ## 요구 사항
 
-- macOS 14 이상
-- 처음 권한을 줄 때 쓸 대화형 Pi 세션
-- `xcrun swiftc`를 제공하는 Xcode 또는 Command Line Tools(`xcode-select --install`)
+- **macOS**: macOS 14 이상, 첫 권한 부여용 대화형 Pi 세션, `xcrun swiftc`를 제공하는 Xcode 또는 Command Line Tools(`xcode-select --install`)
+- **Linux**: Wayland(GNOME, KDE Plasma 6, Hyprland, Sway/wlroots, niri, COSMIC) 또는 X11, AT-SPI2 접근성, XDG Desktop Portals(Wayland에서 `RemoteDesktop` 및 `ScreenCast`와 PipeWire/EIS), 소스 빌드를 위한 `cargo`, `clang`, `libpipewire-0.3` 개발 헤더(`pkg-config --exists libpipewire-0.3`)
 
 ## 1. helper 설치
 
@@ -128,6 +127,20 @@ helper에는 macOS 권한 두 가지가 필요합니다. 에이전트는 화면 
 어느 설정 소스에서든 `blocked_apps`로 앱을 추가할 수 있으며, 이렇게 추가한 차단은 항상 적용됩니다. 기본 차단은 사용자 파일의 `unblocked_apps`로만 풀 수 있습니다. 프로젝트 파일과 환경 변수로는 어떤 앱도 차단을 풀 수 없으며, 그런 항목은 무시되고 `/computer-use`에 무시된 항목으로 표시됩니다. Pi를 실행하고 있는 앱과 helper는 차단을 풀 수 없습니다. 번들 ID는 대소문자만 무시하고 정확히 일치해야 하며, 와일드카드는 쓸 수 없습니다. 분리된 `tmux`나 `screen` 서버, 또는 SSH를 거쳐 Pi에 연결된 터미널은 Pi의 상위 프로세스가 아니므로 번들 ID로만 보호됩니다. 목록에 없는 터미널은 `blocked_apps`에 추가하세요.
 
 파일을 고치면 다음 도구 호출부터 적용되고, 환경 변수는 Pi가 시작될 때 읽습니다. `/computer-use`는 현재 적용 중인 설정과 이 세션에서 허용한 앱을 보여 줍니다. `/computer-use grant ask|always|off`는 현재 세션의 `foreground_prompt`를 바꾸고 그 값을 사용자 파일에 저장합니다.
+
+## Linux 설치와 권한 설정
+
+Linux에서 `node packages/choco-pi-computer-use/scripts/setup-helper.ts --platform linux`를 실행하면 `native/linux`를 `cargo build --release --locked`로 컴파일해 `~/.pi/agent/helpers/pi-computer-use/linux-bridge`(독립 실행형은 `$CHOCO_PI_HOME/agent/helpers/pi-computer-use/linux-bridge`)에 설치하고 `source.sha256`과 `~/.local/share/applications/dev.choco-pi.computer-use.desktop`을 함께 기록합니다. `--build-only --out <dir>`을 주면 설치하지 않고 지정 디렉터리에 바이너리만 빌드합니다.
+
+- **DE 권한 귀속**: 사용자 systemd가 있는 환경에서는 Pi가 `linux-bridge`를 `app-dev.choco\x2dpi.computer\x2duse-<id>.scope` 유닛으로 실행합니다. 이를 통해 XDG Desktop Portal과 데스크톱 설정 화면에서 권한이 `dev.choco-pi.computer-use`로 귀속됩니다.
+- **Wayland 포털과 긴급 정지**: Wayland 라이브 세션의 캡처와 입력은 XDG `RemoteDesktop` + `ScreenCast` + PipeWire + `libei`/EIS를 사용하며 복원 토큰을 `$XDG_STATE_HOME/choco-pi/computer-use-portal-token.json`(권한 `0600`)에 저장합니다. 헬퍼를 종료해도 복원 토큰은 남습니다. `/computer-use portal reset`으로 활성 포털 세션과 저장된 토큰을 초기화할 수 있습니다. `GlobalShortcuts`를 지원하는 환경에서는 `<Super><Ctrl>Escape`로 진행 중인 동작을 취소합니다.
+- **선택형 GNOME Shell 확장**: GNOME Wayland에서는 AT-SPI2만으로는 창 좌표와 포커스 복원 정보가 제한됩니다. `/computer-use gnome-extension install`(또는 `setup-helper.ts --platform linux --install-gnome-extension`)로 GNOME 46–50용 선택 확장 `computer-use@choco-pi.dev`를 설치하면 창 좌표, 포커스 복원, 상단 표시줄 활동 표시기를 사용할 수 있습니다. 상태 확인과 제거는 `/computer-use gnome-extension status`와 `uninstall`로 합니다.
+- **가상 KWin**은 전용 런타임 디렉터리에 헬퍼의 `org.kde.KWin.ScreenShot2` 권한을 등록합니다. 이 권한은 가상 세션에만 적용되며 세션이 끝나면 등록 파일과 소켓을 삭제합니다. 가상 세션에서 캡처가 실패해도 호스트 화면을 가져오지 않습니다.
+- **Wayland 커서**는 `cursor_overlay`가 켜져 있고 컴포지터가 layer-shell을 지원할 때 포그라운드 입력 위치에 표시됩니다. 마커는 클릭을 가로채지 않으며 마지막 입력 후 8초가 지나거나 세션이 종료되면 사라집니다.
+- **Linux 전용 설정 키**:
+  - `wayland_virtual_input`(`PI_COMPUTER_USE_WAYLAND_VIRTUAL_INPUT`): 기본값은 `"off"`입니다. `"opt_in"`을 지정하면 EIS가 없는 wlroots 컴포지터에서 `zwlr_virtual_pointer_v1`/`zwp_virtual_keyboard_v1` 대체 경로를 허용하며 이때도 포그라운드 권한 승인이 필요합니다. `/dev/uinput`은 사용하지 않습니다.
+  - `linux_session_mode`(`PI_COMPUTER_USE_LINUX_SESSION_MODE`): `"live"`(기본값), `"virtual_output"`(XDG `ScreenCast` 가상 모니터), `"virtual_compositor"`(격리된 헤드리스 컴포지터와 전용 D-Bus/AT-SPI2).
+  - `virtual_compositor`(`PI_COMPUTER_USE_VIRTUAL_COMPOSITOR`): `"auto"`(기본값), `"kwin"`, `"mutter"`, `"sway"`.
 
 ## helper 제거
 
