@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -199,6 +200,14 @@ test("malformed ACP input returns a redacted parse error and isolates the affect
   }
 });
 
+async function waitForOversizedInputClose(child: ChildProcessWithoutNullStreams): Promise<void> {
+  try {
+    await once(child.stdin, "close");
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EPIPE")) throw error;
+  }
+}
+
 test("an oversized ACP frame returns a redacted parse error and terminates the real CLI connection", async () => {
   const root = mkdtempSync(join(tmpdir(), "choco-pi-phase5-acp-large-frame-"));
   const affected = spawnAdapter(root, "oversized");
@@ -213,9 +222,13 @@ test("an oversized ACP frame returns a redacted parse error and terminates the r
       const data = recordField(error, "data");
       return field(message, "id") === null && stringField(data, "reason") === "frame_too_large";
     });
+    const inputClosed = waitForOversizedInputClose(affected);
     affected.stdin.write(`${oversized}\n`);
 
-    const response = await bounded(errorResponse, "oversized ACP parse error");
+    const [response] = await bounded(
+      Promise.all([errorResponse, inputClosed]),
+      "oversized ACP parse error and input close",
+    );
     const error = recordField(response, "error");
     const data = recordField(error, "data");
     const byteLength = numberField(data, "byteLength");

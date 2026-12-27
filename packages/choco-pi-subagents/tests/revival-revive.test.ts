@@ -19,6 +19,7 @@ import {
   type RevivalSnapshot,
   type SubagentJournalSink,
 } from "../src/agent-manager.ts";
+import { SESSION_FILE_RELEASE_TIMEOUT_MS } from "../src/manager/contracts.ts";
 import {
   CAPPED_REVIVAL_ERROR,
   type JournalAgentSnapshot,
@@ -353,15 +354,31 @@ test("a revived workflow step keeps its workflow identity", async (t) => {
   assert.equal(record?.workflowStepId, "plan");
 });
 
+function trackSessionReleaseWait(t: TestContext): () => Promise<void> {
+  const timer = t.mock.method(globalThis, "setTimeout");
+  return async () => {
+    try {
+      await waitFor(
+        () =>
+          timer.mock.calls.some((call) => call.arguments[1] === SESSION_FILE_RELEASE_TIMEOUT_MS),
+        "revival to start waiting for the session file owner",
+      );
+    } finally {
+      timer.mock.restore();
+    }
+  };
+}
+
 test("a revival waits for the previous owner to release the session file", async (t) => {
   const s = await setup(t);
   const file = await sessionFile(s.dir, "w.jsonl");
   assert.equal(claimSessionFile(file, "outgoing-instance"), true);
+  const waitUntilBlocked = trackSessionReleaseWait(t);
   const pending = s.manager.reviveFromJournal(
     [input(snap("rev-w", { sessionFile: file }))],
     s.context,
   );
-  await flush();
+  await waitUntilBlocked();
   assert.equal(s.h.runs.length, 0, "not opened while another owner holds it");
   releaseSessionFile(file, "outgoing-instance");
   const reports = await pending;
@@ -377,12 +394,13 @@ test("a session file never released is not opened and the agent stays dormant", 
   t.after(() => {
     releaseSessionFile(file, "stuck-owner");
   });
+  const waitUntilBlocked = trackSessionReleaseWait(t);
   const pending = s.manager.reviveFromJournal(
     [input(snap("rev-x", { sessionFile: file }))],
     s.context,
   );
-  await flush();
-  t.mock.timers.tick(15_000);
+  await waitUntilBlocked();
+  t.mock.timers.tick(SESSION_FILE_RELEASE_TIMEOUT_MS);
   const reports = await pending;
   assert.equal(reports[0]?.kind, "failed");
   assert.match(reports[0]?.message ?? "", /still in use/);
