@@ -207,12 +207,16 @@ impl EisClient {
         self.has_ei_text.load(Ordering::SeqCst)
     }
 
+    pub fn connected(&self) -> bool {
+        !self.shutdown_tx.is_closed()
+    }
+
     pub async fn has_pointer(&self) -> bool {
-        self.devices.lock().await.pointer_abs.is_some()
+        self.connected() && self.devices.lock().await.pointer_abs.is_some()
     }
 
     pub async fn has_keyboard(&self) -> bool {
-        self.devices.lock().await.keyboard.is_some()
+        self.connected() && self.devices.lock().await.keyboard.is_some()
     }
 
     fn timestamp_us() -> u64 {

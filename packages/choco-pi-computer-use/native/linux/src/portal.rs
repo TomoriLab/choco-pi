@@ -6,7 +6,7 @@ use crate::sessions::SessionManager;
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use ashpd::desktop::remote_desktop::{DeviceType, RemoteDesktop, SelectDevicesOptions};
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
-use ashpd::desktop::PersistMode;
+use ashpd::desktop::{PersistMode, Session};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -39,7 +39,7 @@ pub struct PortalStreamMeta {
 pub struct PortalStatus {
     pub remote_desktop_available: bool,
     pub screencast_available: bool,
-    pub session_active: bool,
+    pub capture_active: bool,
     pub eis_connected: bool,
     pub eis_pointer: bool,
     pub eis_keyboard: bool,
@@ -51,7 +51,14 @@ pub struct PortalStatus {
     pub kill_switch_triggers: u64,
 }
 
+impl PortalStatus {
+    pub fn input_active(&self) -> bool {
+        self.eis_connected && self.eis_pointer && self.eis_keyboard
+    }
+}
+
 struct ActivePortalSession {
+    portal: Option<Session<RemoteDesktop>>,
     eis: Option<Arc<EisClient>>,
     pipewire: Option<Arc<dyn PipeWireBackend>>,
     stream: Option<PortalStreamMeta>,
@@ -59,11 +66,33 @@ struct ActivePortalSession {
     kill_switch_task: Option<tokio::task::JoinHandle<()>>,
 }
 
+impl ActivePortalSession {
+    fn capture_active(&self) -> bool {
+        self.stream.is_some() && self.pipewire.as_ref().is_some_and(|pw| pw.connected())
+    }
+
+    async fn ready_for(&self, virtual_output: bool) -> bool {
+        if !self.capture_active()
+            || self
+                .stream
+                .as_ref()
+                .is_none_or(|stream| stream.is_virtual != virtual_output)
+        {
+            return false;
+        }
+        let Some(eis) = self.eis.as_ref() else {
+            return false;
+        };
+        eis.has_pointer().await && eis.has_keyboard().await
+    }
+}
+
 pub struct PortalManager {
     token_path: PathBuf,
     app_id: Option<String>,
     attribution_method: String,
     active: Mutex<Option<ActivePortalSession>>,
+    registration: Mutex<()>,
     probed: Mutex<Option<(bool, bool)>>,
     kill_switch_bound: Arc<AtomicBool>,
     kill_switch_triggers: Arc<AtomicU64>,
@@ -77,6 +106,7 @@ impl PortalManager {
             app_id,
             attribution_method,
             active: Mutex::new(None),
+            registration: Mutex::new(()),
             probed: Mutex::new(None),
             kill_switch_bound: Arc::new(AtomicBool::new(false)),
             kill_switch_triggers: Arc::new(AtomicU64::new(0)),
@@ -148,8 +178,8 @@ impl PortalManager {
                 PortalStatus {
                     remote_desktop_available: rd,
                     screencast_available: sc,
-                    session_active: true,
-                    eis_connected: sess.eis.is_some(),
+                    capture_active: sess.capture_active(),
+                    eis_connected: sess.eis.as_ref().is_some_and(|eis| eis.connected()),
                     eis_pointer,
                     eis_keyboard,
                     ei_text: sess.eis.as_ref().is_some_and(|e| e.supports_ei_text()),
@@ -163,7 +193,7 @@ impl PortalManager {
             None => PortalStatus {
                 remote_desktop_available: rd,
                 screencast_available: sc,
-                session_active: false,
+                capture_active: false,
                 eis_connected: false,
                 eis_pointer: false,
                 eis_keyboard: false,
@@ -209,6 +239,11 @@ impl PortalManager {
     }
 
     pub async fn close_session(&self) -> bool {
+        let _registration = self.registration.lock().await;
+        self.close_active().await
+    }
+
+    async fn close_active(&self) -> bool {
         let Some(session) = self.active.lock().await.take() else {
             return false;
         };
@@ -218,12 +253,16 @@ impl PortalManager {
         if let Some(task) = session.kill_switch_task {
             task.abort();
         }
+        if let Some(portal) = session.portal {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), portal.close()).await;
+        }
         self.kill_switch_bound.store(false, Ordering::SeqCst);
         true
     }
 
     pub async fn reset_session(&self) -> Value {
-        let had_active = self.close_session().await;
+        let _registration = self.registration.lock().await;
+        let had_active = self.close_active().await;
         let token_removed = fs::remove_file(&self.token_path).is_ok();
         *self.probed.lock().await = None;
         json!({
@@ -298,12 +337,16 @@ impl PortalManager {
         virtual_output: bool,
         sessions: Arc<SessionManager>,
     ) -> Result<(), BridgeError> {
+        let _registration = self.registration.lock().await;
         {
             let guard = self.active.lock().await;
-            if guard.is_some() {
-                return Ok(());
+            if let Some(current) = guard.as_ref() {
+                if current.ready_for(virtual_output).await {
+                    return Ok(());
+                }
             }
         }
+        self.close_active().await;
         let _ = self.ensure_host_app_registered().await;
         let rd = RemoteDesktop::new().await.map_err(|e| {
             BridgeError::new("portal_unavailable", format!("RemoteDesktop portal: {e}"))
@@ -406,7 +449,14 @@ impl PortalManager {
         }
 
         let kill_switch_task = self.spawn_kill_switch(sessions);
+        if let Some(handle) = &pw_handle {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !handle.connected() && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
         *self.active.lock().await = Some(ActivePortalSession {
+            portal: Some(session),
             eis: eis_client,
             pipewire: pw_handle,
             stream: stream_meta,
@@ -491,6 +541,7 @@ mod tests {
         portal.save_token("fixture", 2);
         assert!(portal.has_saved_token());
         *portal.active.lock().await = Some(ActivePortalSession {
+            portal: None,
             eis: None,
             pipewire: None,
             stream: None,

@@ -209,12 +209,8 @@ impl LinuxBridge {
         let parent_pid = nix::unistd::getppid().as_raw();
         let parent_id = read_process_identity(parent_pid);
         let caps = adapter.capabilities();
-        let screen_recording = caps.direct_capture
-            || portal_status.session_active
-            || portal_status.screencast_available;
-        let remote_desktop = caps.direct_input
-            || portal_status.eis_connected
-            || portal_status.remote_desktop_available;
+        let screen_recording = caps.direct_capture || portal_status.capture_active;
+        let remote_desktop = caps.direct_input || portal_status.input_active();
 
         let stream_meta = self.portal.stream_meta().await;
         let mut out = json!({
@@ -246,6 +242,7 @@ impl LinuxBridge {
             "portal": {
                 "remoteDesktop": portal_status.remote_desktop_available,
                 "screenCast": portal_status.screencast_available,
+                "captureActive": portal_status.capture_active,
                 "eis": portal_status.eis_connected,
                 "eisPointer": portal_status.eis_pointer,
                 "eisKeyboard": portal_status.eis_keyboard,
@@ -302,8 +299,8 @@ impl LinuxBridge {
             optional_string_arg(request, "waylandVirtualInput").as_deref() == Some("opt_in");
         let caps = adapter.capabilities();
         let (app_id, attr_method) = self_attribution();
-        let effective_app_id = app_id.or(portal_status.app_id);
-        let attribution = if effective_app_id.as_deref() == Some(HELPER_APP_ID) {
+        let effective_app_id = app_id.as_deref().or(portal_status.app_id.as_deref());
+        let attribution = if effective_app_id == Some(HELPER_APP_ID) {
             "helper-app"
         } else {
             "caller"
@@ -313,14 +310,11 @@ impl LinuxBridge {
             adapter.display_server(),
             DisplayServerKind::X11 | DisplayServerKind::Virtual
         );
-        let screen_capturable = is_x11_or_virt
-            || caps.direct_capture
-            || portal_status.session_active
-            || self.portal.has_saved_token();
+        let screen_capturable =
+            is_x11_or_virt || caps.direct_capture || portal_status.capture_active;
         let remote_desktop_ok = is_x11_or_virt
             || caps.direct_input
-            || portal_status.eis_connected
-            || self.portal.has_saved_token()
+            || portal_status.input_active()
             || (opt_in && caps.virtual_input_protocols);
 
         Ok(json!({
@@ -329,6 +323,7 @@ impl LinuxBridge {
             "screenRecordingPreflight": portal_status.screencast_available || caps.direct_capture,
             "screenRecordingCapturable": screen_capturable,
             "remoteDesktop": remote_desktop_ok,
+            "portalRestoreAvailable": !is_x11_or_virt && self.portal.has_saved_token(),
             "gnomeExtension": gnome_ext,
             "source": {
                 "attribution": attribution,
@@ -354,7 +349,9 @@ impl LinuxBridge {
             let _ = self.virtual_session.start_compositor(&comp).await?;
             return self.cmd_check_permissions(request).await;
         }
-        let _ = enable_session_accessibility().await;
+        if !is_atspi_available(None).await {
+            let _ = enable_session_accessibility().await;
+        }
         let adapter = self.active_adapter(request).await?;
         if adapter.display_server() == DisplayServerKind::Wayland {
             let virtual_output = mode == "virtual_output";

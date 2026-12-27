@@ -6,6 +6,7 @@ use pw::{properties::properties, spa};
 use serde_json::{json, Value};
 use std::io::Cursor;
 use std::os::fd::OwnedFd;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 #[derive(Debug, Clone)]
@@ -16,12 +17,14 @@ pub struct CapturedFrame {
 }
 
 pub trait PipeWireBackend: Send + Sync {
+    fn connected(&self) -> bool;
     fn latest_frame(&self) -> Option<CapturedFrame>;
     fn stop(&self);
 }
 
 pub struct PipeWireStreamHandle {
     frame: Arc<RwLock<Option<CapturedFrame>>>,
+    connected: Arc<AtomicBool>,
     quit_tx: pw::channel::Sender<()>,
 }
 
@@ -29,13 +32,23 @@ impl PipeWireStreamHandle {
     pub fn start(fd: OwnedFd, node_id: u32) -> Result<Self, String> {
         let frame: Arc<RwLock<Option<CapturedFrame>>> = Arc::new(RwLock::new(None));
         let frame_clone = Arc::clone(&frame);
+        let connected = Arc::new(AtomicBool::new(false));
+        let stream_connected = Arc::clone(&connected);
         let (quit_tx, quit_rx) = pw::channel::channel::<()>();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
 
         std::thread::Builder::new()
             .name("choco-pi-pipewire".to_string())
             .spawn(move || {
-                run_pipewire_loop(fd, node_id, frame_clone, quit_rx, ready_tx);
+                run_pipewire_loop(
+                    fd,
+                    node_id,
+                    frame_clone,
+                    &stream_connected,
+                    quit_rx,
+                    ready_tx,
+                );
+                stream_connected.store(false, Ordering::Release);
             })
             .map_err(|e| format!("spawn pipewire thread: {e}"))?;
 
@@ -43,12 +56,23 @@ impl PipeWireStreamHandle {
             .recv_timeout(std::time::Duration::from_secs(5))
             .map_err(|_| "PipeWire thread startup timed out".to_string())??;
 
-        Ok(Self { frame, quit_tx })
+        Ok(Self {
+            frame,
+            connected,
+            quit_tx,
+        })
     }
 }
 
 impl PipeWireBackend for PipeWireStreamHandle {
+    fn connected(&self) -> bool {
+        self.connected.load(Ordering::Acquire)
+    }
+
     fn latest_frame(&self) -> Option<CapturedFrame> {
+        if !self.connected() {
+            return None;
+        }
         self.frame.read().ok().and_then(|guard| guard.clone())
     }
 
@@ -73,6 +97,7 @@ fn run_pipewire_loop(
     fd: OwnedFd,
     node_id: u32,
     frame_store: Arc<RwLock<Option<CapturedFrame>>>,
+    connected: &Arc<AtomicBool>,
     quit_rx: pw::channel::Receiver<()>,
     ready_tx: std::sync::mpsc::Sender<Result<(), String>>,
 ) {
@@ -105,8 +130,18 @@ fn run_pipewire_loop(
         return;
     };
 
+    let connected = Arc::clone(connected);
     let _listener = stream
         .add_local_listener_with_user_data(StreamState::default())
+        .state_changed(move |_, _, _, state| {
+            connected.store(
+                matches!(
+                    state,
+                    pw::stream::StreamState::Paused | pw::stream::StreamState::Streaming
+                ),
+                Ordering::Release,
+            );
+        })
         .param_changed(|_, state, id, param| {
             if id != spa::param::ParamType::Format.as_raw() {
                 return;

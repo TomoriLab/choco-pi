@@ -134,6 +134,8 @@ Linux에서 `node packages/choco-pi-computer-use/scripts/setup-helper.ts --platf
 
 - **DE 권한 귀속**: 사용자 systemd가 있는 환경에서는 Pi가 `linux-bridge`를 `app-dev.choco\x2dpi.computer\x2duse-<id>.scope` 유닛으로 실행합니다. 이를 통해 XDG Desktop Portal과 데스크톱 설정 화면에서 권한이 `dev.choco-pi.computer-use`로 귀속됩니다.
 - **Wayland 포털과 긴급 정지**: Wayland 라이브 세션의 캡처와 입력은 XDG `RemoteDesktop` + `ScreenCast` + PipeWire + `libei`/EIS를 사용하며 복원 토큰을 `$XDG_STATE_HOME/choco-pi/computer-use-portal-token.json`(권한 `0600`)에 저장합니다. 헬퍼를 종료해도 복원 토큰은 남습니다. `/computer-use portal reset`으로 활성 포털 세션과 저장된 토큰을 초기화할 수 있습니다. `GlobalShortcuts`를 지원하는 환경에서는 `<Super><Ctrl>Escape`로 진행 중인 동작을 취소합니다.
+- **Recheck**를 선택하면 Linux 헬퍼를 재시작하지 않고 현재 권한을 확인합니다. 포털에 권한을 요청한 직후에도 자동으로 다시 확인합니다. 저장된 토큰으로 연결을 복원할 수 있지만 화면 캡처와 입력 제어에는 실제 PipeWire 스트림과 EIS 장치 연결이 필요합니다. 포털 승인이 더 필요하면 **Request ScreenCast and RemoteDesktop access**를 선택하세요.
+- **Accessibility**만 계속 누락으로 표시되면 `busctl --user call org.a11y.Bus /org/a11y/bus org.a11y.Bus GetAddress`로 주소를 확인하세요. 해당 소켓 파일이 사라졌다면 `systemctl --user restart at-spi-dbus-bus.service`를 실행한 뒤 **Recheck**를 선택하세요. 버스를 재시작하는 동안 접근성 도구의 연결이 잠시 끊깁니다.
 - **선택형 GNOME Shell 확장**: GNOME Wayland에서는 AT-SPI2만으로는 창 좌표와 포커스 복원 정보가 제한됩니다. `/computer-use gnome-extension install`(또는 `setup-helper.ts --platform linux --install-gnome-extension`)로 GNOME 46–50용 선택 확장 `computer-use@choco-pi.dev`를 설치하면 창 좌표, 포커스 복원, 상단 표시줄 활동 표시기를 사용할 수 있습니다. 상태 확인과 제거는 `/computer-use gnome-extension status`와 `uninstall`로 합니다.
 - **가상 KWin**은 전용 런타임 디렉터리에 헬퍼의 `org.kde.KWin.ScreenShot2` 권한을 등록합니다. 이 권한은 가상 세션에만 적용되며 세션이 끝나면 등록 파일과 소켓을 삭제합니다. 가상 세션에서 캡처가 실패해도 호스트 화면을 가져오지 않습니다.
 - **Wayland 커서**는 `cursor_overlay`가 켜져 있고 컴포지터가 layer-shell을 지원할 때 포그라운드 입력 위치에 표시됩니다. 마커는 클릭을 가로채지 않으며 마지막 입력 후 8초가 지나거나 세션이 종료되면 사라집니다.

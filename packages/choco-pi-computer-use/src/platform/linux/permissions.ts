@@ -14,17 +14,15 @@ import { LINUX_HELPER_EXECUTABLE_PATH, linuxHelper } from "./helper.ts";
 const LINUX_GRANT_INSTRUCTIONS =
   "Enable AT-SPI2 accessibility and approve the XDG Desktop Portal RemoteDesktop/ScreenCast prompt for dev.choco-pi.computer-use.";
 
-const linuxAllPermissionKinds = [
-  { kind: "accessibility" as const, openOption: "Open Accessibility Settings (missing)" },
-  { kind: "screenRecording" as const, openOption: "Request ScreenCast / Portal Access (missing)" },
-  {
-    kind: "remoteDesktop" as const,
-    openOption: "Open Desktop Permissions / RemoteDesktop (missing)",
-  },
-];
-
 const linuxAccessibilityOnlyKinds = [
   { kind: "accessibility" as const, openOption: "Open Accessibility Settings (missing)" },
+];
+
+const portalOption = "Request ScreenCast and RemoteDesktop access";
+const linuxAllPermissionKinds = [
+  ...linuxAccessibilityOnlyKinds,
+  { kind: "screenRecording" as const, openOption: portalOption },
+  { kind: "remoteDesktop" as const, openOption: portalOption },
 ];
 
 function parseGnomeExtensionStatus(
@@ -84,26 +82,34 @@ function linuxPermissionPrompt(
 }
 
 function linuxMissingMessage(kinds: PermissionKind[]): string {
-  return `Still missing after restart: ${kinds.join(", ")}. ${LINUX_GRANT_INSTRUCTIONS}`;
+  return `Still missing: ${kinds.join(", ")}. ${LINUX_GRANT_INSTRUCTIONS}`;
+}
+
+function linuxPermissionFields(): JsonObject {
+  const config = getComputerUseConfig();
+  return {
+    waylandVirtualInput: config.wayland_virtual_input,
+    sessionMode: config.linux_session_mode,
+    virtualCompositor: config.virtual_compositor,
+  };
+}
+
+async function registerLinuxPermissions(signal?: AbortSignal): Promise<void> {
+  await linuxHelper.command("registerPermissions", linuxPermissionFields(), {
+    signal,
+    timeoutMs: 60_000,
+  });
 }
 
 async function checkLinuxPermissions(signal?: AbortSignal): Promise<PermissionStatus> {
-  const config = getComputerUseConfig();
   const result = jsonObjectOf(
-    await linuxHelper.command(
-      "checkPermissions",
-      {
-        waylandVirtualInput: config.wayland_virtual_input,
-        sessionMode: config.linux_session_mode,
-        virtualCompositor: config.virtual_compositor,
-      },
-      { signal },
-    ),
+    await linuxHelper.command("checkPermissions", linuxPermissionFields(), { signal }),
   );
   return {
     accessibility: toBoolean(result?.accessibility),
     screenRecording: toBoolean(result?.screenRecordingCapturable ?? result?.screenRecording),
-    remoteDesktop: result?.remoteDesktop === undefined ? true : toBoolean(result?.remoteDesktop),
+    remoteDesktop: toBoolean(result?.remoteDesktop),
+    portalRestoreAvailable: result?.portalRestoreAvailable === true,
     screenRecordingPreflight: toBoolean(result?.screenRecordingPreflight),
     gnomeExtension: parseGnomeExtensionStatus(result?.gnomeExtension),
     source: parsePermissionSource(jsonObjectOf(result?.source)),
@@ -148,14 +154,6 @@ function requiredLinuxKinds(diagnostics: PlatformDiagnostics) {
     return linuxAccessibilityOnlyKinds;
   }
   return linuxAllPermissionKinds;
-}
-
-function permissionsSatisfied(
-  status: PermissionStatus | undefined,
-  diagnostics: PlatformDiagnostics,
-): boolean {
-  if (!status) return false;
-  return requiredLinuxKinds(diagnostics).every(({ kind }) => status[kind] === true);
 }
 
 export async function releaseLinuxOwnership(signal?: AbortSignal): Promise<boolean> {
@@ -221,21 +219,30 @@ export async function ensureLinuxReady(
   }
 
   const now = Date.now();
+  const kinds = requiredLinuxKinds(helperDiagnostics);
   if (
-    permissionsSatisfied(state.permissionStatus, helperDiagnostics) &&
-    now - state.lastPermissionCheckAt < 2_000
+    now - state.lastPermissionCheckAt < 2_000 &&
+    state.helperDiagnostics?.pid === helperDiagnostics.pid &&
+    kinds.every(
+      ({ kind }) => state.permissionStatus?.[kind] === true && helperDiagnostics[kind] === true,
+    )
   ) {
     return { ...state, helperDiagnostics };
   }
 
   let permissionStatus = await checkLinuxPermissions(signal);
   let lastPermissionCheckAt = now;
-  const kinds = requiredLinuxKinds(helperDiagnostics);
-  if (!permissionsSatisfied(permissionStatus, helperDiagnostics)) {
+  if (kinds.some(({ kind }) => !permissionStatus[kind])) {
     permissionStatus = await ensurePermissions(
       ctx,
       {
         kinds,
+        initialStatus: permissionStatus,
+        canRestoreWithoutUI:
+          getComputerUseConfig().linux_session_mode === "live" &&
+          helperDiagnostics.displayServer === "wayland" &&
+          permissionStatus.portalRestoreAvailable === true &&
+          (!permissionStatus.screenRecording || !permissionStatus.remoteDesktop),
         copy: {
           nonInteractiveError: (helperPath) =>
             `pi-computer-use Linux setup requires an interactive session. ${LINUX_GRANT_INSTRUCTIONS}\nHelper path: ${helperPath}`,
@@ -245,32 +252,21 @@ export async function ensureLinuxReady(
           readyMessage: "pi-computer-use Linux helper is ready.",
           stillMissing: linuxMissingMessage,
         },
-        checkPermissions: (permissionSignal) => checkLinuxPermissions(permissionSignal ?? signal),
-        registerPermissions: async (permissionSignal) => {
-          const config = getComputerUseConfig();
-          await linuxHelper.command(
-            "registerPermissions",
-            {
-              waylandVirtualInput: config.wayland_virtual_input,
-              sessionMode: config.linux_session_mode,
-              virtualCompositor: config.virtual_compositor,
-            },
-            { signal: permissionSignal ?? signal, timeoutMs: 60_000 },
-          );
-        },
+        checkPermissions: checkLinuxPermissions,
+        registerPermissions: registerLinuxPermissions,
         openPermissionPane: async (kind, permissionSignal) => {
-          await linuxHelper.command(
-            "openPermissionPane",
-            { kind },
-            { signal: permissionSignal ?? signal },
-          );
+          if (kind === "accessibility") {
+            await linuxHelper.command("openPermissionPane", { kind }, { signal: permissionSignal });
+          } else {
+            await registerLinuxPermissions(permissionSignal);
+          }
         },
-        restartHelper: (permissionSignal) => linuxHelper.restart(permissionSignal ?? signal),
         permissionHint: permissionHintFor(permissionStatus, helperDiagnostics),
       },
       LINUX_HELPER_EXECUTABLE_PATH,
       signal,
     );
+    helperDiagnostics = await linuxHelper.ensureProtocol(signal);
     lastPermissionCheckAt = Date.now();
   }
 

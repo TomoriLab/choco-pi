@@ -19,6 +19,7 @@ export interface PermissionStatus {
   accessibility: boolean;
   screenRecording: boolean;
   remoteDesktop?: boolean;
+  portalRestoreAvailable?: boolean;
   screenRecordingPreflight?: boolean;
   gnomeExtension?: "enabled" | "disabled" | "not_installed" | "not_applicable";
   source?: PermissionSource;
@@ -40,10 +41,12 @@ interface PermissionFlowCopy {
 export interface PermissionBridge {
   kinds: PermissionKindCopy[];
   copy: PermissionFlowCopy;
+  initialStatus?: PermissionStatus;
+  canRestoreWithoutUI?: boolean;
   checkPermissions(signal?: AbortSignal): Promise<PermissionStatus>;
   registerPermissions(signal?: AbortSignal): Promise<void>;
   openPermissionPane(kind: PermissionKind, signal?: AbortSignal): Promise<void>;
-  restartHelper(signal?: AbortSignal): Promise<void>;
+  restartHelper?(signal?: AbortSignal): Promise<void>;
   permissionHint?: string;
 }
 
@@ -63,53 +66,66 @@ function missingKinds(status: PermissionStatus, kinds: PermissionKindCopy[]): Pe
   return kinds.flatMap(({ kind }) => (granted(status, kind) ? [] : [kind]));
 }
 
+async function preparePermissions(
+  bridge: PermissionBridge,
+  hasUI: boolean,
+  signal?: AbortSignal,
+): Promise<PermissionStatus> {
+  const status = bridge.initialStatus ?? (await bridge.checkPermissions(signal));
+  throwIfAborted(signal);
+  if (allGranted(status, bridge.kinds) || (!hasUI && !bridge.canRestoreWithoutUI)) return status;
+  if (bridge.restartHelper) {
+    await bridge.registerPermissions(signal).catch(() => undefined);
+    return status;
+  }
+  await bridge.registerPermissions(signal);
+  throwIfAborted(signal);
+  return bridge.checkPermissions(signal);
+}
+
 export async function ensurePermissions(
   ctx: ExtensionContext,
   bridge: PermissionBridge,
   helperPath: string,
   signal?: AbortSignal,
 ): Promise<PermissionStatus> {
-  let status = await bridge.checkPermissions(signal);
+  const hasUI = ctx.hasUI;
+  let status = await preparePermissions(bridge, hasUI, signal);
   throwIfAborted(signal);
-  if (allGranted(status, bridge.kinds)) return status;
-
-  if (!ctx.hasUI) throw new Error(bridge.copy.nonInteractiveError(helperPath));
-
-  await bridge.registerPermissions(signal).catch(() => undefined);
-
+  const recheck = bridge.restartHelper ? "Recheck (restarts helper)" : "Recheck";
   while (!allGranted(status, bridge.kinds)) {
-    throwIfAborted(signal);
+    if (!hasUI) throw new Error(bridge.copy.nonInteractiveError(helperPath));
 
     const missing = missingKinds(status, bridge.kinds);
-    const options = bridge.kinds
-      .filter(({ kind }) => missing.includes(kind))
-      .map(({ openOption }) => openOption);
-    options.push("Recheck (restarts helper)", "Cancel");
+    const options = new Set(
+      bridge.kinds.filter(({ kind }) => missing.includes(kind)).map(({ openOption }) => openOption),
+    );
 
     const choice = await ctx.ui.select(
       bridge.copy.prompt(status, helperPath, bridge.permissionHint),
-      options,
+      [...options, recheck, "Cancel"],
       { signal, blockedKind: "permission" },
     );
     throwIfAborted(signal);
     if (!choice || choice === "Cancel") throw new Error(bridge.copy.incompleteError(helperPath));
 
-    const selected = bridge.kinds.find(({ openOption }) => choice === openOption);
+    const selected = bridge.kinds.find(
+      ({ kind, openOption }) => missing.includes(kind) && choice === openOption,
+    );
     if (selected) {
       await bridge.openPermissionPane(selected.kind, signal);
       throwIfAborted(signal);
-    }
-
-    if (choice.startsWith("Recheck")) {
+      if (bridge.restartHelper) continue;
+    } else if (choice === recheck && bridge.restartHelper) {
       await bridge.restartHelper(signal);
       throwIfAborted(signal);
-      status = await bridge.checkPermissions(signal);
-      throwIfAborted(signal);
-      if (allGranted(status, bridge.kinds)) {
-        ctx.ui.notify(bridge.copy.readyMessage, "info");
-      } else {
-        ctx.ui.notify(bridge.copy.stillMissing(missingKinds(status, bridge.kinds)), "warning");
-      }
+    }
+    status = await bridge.checkPermissions(signal);
+    throwIfAborted(signal);
+    if (allGranted(status, bridge.kinds)) {
+      ctx.ui.notify(bridge.copy.readyMessage, "info");
+    } else if (choice === recheck) {
+      ctx.ui.notify(bridge.copy.stillMissing(missingKinds(status, bridge.kinds)), "warning");
     }
   }
 

@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import {
   LINUX_SESSION_MODE_ENV,
   loadComputerUseConfig,
@@ -63,6 +63,8 @@ interface MockState {
     screenRecording: boolean;
     remoteDesktop: boolean;
   };
+  grants?: Partial<MockState["permissions"]>;
+  portalRestoreAvailable?: boolean;
   requests: JsonObject[];
 }
 
@@ -126,6 +128,7 @@ function mockCheckPermissionsReply(state: MockState): JsonObject {
       accessibility: state.permissions.accessibility,
       screenRecording: state.permissions.screenRecording,
       screenRecordingCapturable: state.permissions.screenRecording,
+      portalRestoreAvailable: state.portalRestoreAvailable,
       remoteDesktop: state.permissions.remoteDesktop,
       gnomeExtension: "not_applicable",
       source: {
@@ -148,6 +151,10 @@ function handleMockCommand(state: MockState, req: JsonObject): JsonObject {
     return { ok: true, result: { active: true, mode: "virtual_compositor", compositor: "kwin" } };
   }
   if (cmd === "checkPermissions") return mockCheckPermissionsReply(state);
+  if (cmd === "registerPermissions") {
+    Object.assign(state.permissions, state.grants);
+    return mockCheckPermissionsReply(state);
+  }
   if (cmd === "look") return mockLookReply();
   if (cmd === "act") {
     return {
@@ -240,6 +247,10 @@ test("ensureLinuxReady enforces Wayland remoteDesktop permission and relaxes for
     ensureLinuxReady(ctx, { lastPermissionCheckAt: 0 }),
     /Linux setup requires an interactive session/,
   );
+  assert.equal(
+    mockState.requests.some((req) => req.cmd === "registerPermissions"),
+    false,
+  );
 
   mockState.requests.length = 0;
   mockState.displayServer = "wayland";
@@ -252,6 +263,101 @@ test("ensureLinuxReady enforces Wayland remoteDesktop permission and relaxes for
   assert.ok(startCall);
   assert.equal(startCall.mode, "virtual_compositor");
   assert.equal(startCall.compositor, "kwin");
+});
+
+async function prepareWayland(t: TestContext): Promise<void> {
+  await applyLinuxEnv({ sessionMode: "live" });
+  mockState.displayServer = "wayland";
+  mockState.requests.length = 0;
+  mockState.permissions = { accessibility: false, screenRecording: false, remoteDesktop: false };
+  t.after(() => {
+    delete mockState.portalRestoreAvailable;
+    delete mockState.grants;
+  });
+}
+
+function registrationCount(): number {
+  return mockState.requests.filter((req) => req.cmd === "registerPermissions").length;
+}
+
+test("Linux checks noninteractive portal restoration without treating the token as a grant", async (t) => {
+  await prepareWayland(t);
+  mockState.permissions.accessibility = true;
+  mockState.portalRestoreAvailable = true;
+  const ctx = await createTestExtensionContext(tempDir);
+  await assert.rejects(
+    ensureLinuxReady(ctx, { lastPermissionCheckAt: 0 }),
+    /Linux setup requires an interactive session/,
+  );
+  assert.equal(registrationCount(), 1);
+  mockState.grants = { screenRecording: true, remoteDesktop: true };
+  const ready = await ensureLinuxReady(ctx, { lastPermissionCheckAt: 0 });
+  assert.equal(ready.permissionStatus?.remoteDesktop, true);
+  assert.equal(registrationCount(), 2);
+  mockState.permissions.remoteDesktop = false;
+  delete mockState.grants;
+  await assert.rejects(ensureLinuxReady(ctx, ready), /Linux setup requires an interactive session/);
+  assert.equal(registrationCount(), 3);
+});
+
+test("Linux setup reads new grants after registration before asking for permissions", async (t) => {
+  await prepareWayland(t);
+  mockState.grants = { accessibility: true, screenRecording: true, remoteDesktop: true };
+  const ctx = await createTestExtensionContext(tempDir, {
+    select: (title) => assert.fail(`Permissions already granted: ${title}`),
+  });
+
+  const ready = await ensureLinuxReady(ctx, { lastPermissionCheckAt: 0 });
+  assert.equal(ready.permissionStatus?.screenRecording, true);
+  assert.equal(ready.helperDiagnostics?.remoteDesktop, true);
+  assert.equal(registrationCount(), 1);
+});
+
+test("Linux Recheck preserves live portal grants when only accessibility is missing", async (t) => {
+  await prepareWayland(t);
+  mockState.grants = { screenRecording: true, remoteDesktop: true };
+  const ctx = await createTestExtensionContext(tempDir, {
+    select: (title, options) => {
+      assert.match(title, /Screen Capture .*: granted/);
+      assert.match(title, /Input Control .*: granted/);
+      assert.deepEqual(options, ["Open Accessibility Settings (missing)", "Recheck", "Cancel"]);
+      mockState.permissions.accessibility = true;
+      return Promise.resolve("Recheck");
+    },
+  });
+
+  const ready = await ensureLinuxReady(ctx, { lastPermissionCheckAt: 0 });
+  assert.equal(ready.permissionStatus?.accessibility, true);
+  assert.equal(registrationCount(), 1);
+  assert.equal(
+    mockState.requests.some((req) => req.cmd === "shutdown"),
+    false,
+  );
+});
+
+test("Linux requests missing capture and input together on explicit retry", async (t) => {
+  await prepareWayland(t);
+  mockState.permissions.accessibility = true;
+  const ctx = await createTestExtensionContext(tempDir, {
+    select: (_title, options) => {
+      assert.equal(registrationCount(), 1);
+      assert.deepEqual(options, [
+        "Request ScreenCast and RemoteDesktop access",
+        "Recheck",
+        "Cancel",
+      ]);
+      mockState.grants = { screenRecording: true, remoteDesktop: true };
+      return Promise.resolve(options[0]);
+    },
+  });
+
+  const ready = await ensureLinuxReady(ctx, { lastPermissionCheckAt: 0 });
+  assert.equal(registrationCount(), 2);
+  assert.equal(ready.permissionStatus?.remoteDesktop, true);
+  assert.equal(
+    mockState.requests.some((req) => req.cmd === "openPermissionPane"),
+    false,
+  );
 });
 
 test("linuxBackend passes Linux config fields on observe, act, portal reset, and gnome extension", async () => {
