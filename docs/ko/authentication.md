@@ -55,3 +55,37 @@ Google Antigravity로 로그인했다면 다음과 같이 정리하세요.
 
 2. [Google AI Ultra 요금제](#google-ai-ultra-요금제)로 로그인하거나, 위 설명대로 Gemini API 키를 설정하세요.
 3. `<에이전트 디렉터리>/google-antigravity.json`이나 `CHOCO_PI_ANTIGRAVITY_*` 환경 변수를 설정해 두었다면 지우세요. choco-pi는 더 이상 이 값을 읽지 않습니다.
+
+## Linux 시스템 키링
+
+Linux 독립 실행형 `choco-pi`는 [Secret Service](https://specifications.freedesktop.org/secret-service/latest-single/)를 사용합니다. Debian에서는 `libsecret-tools`의 [`/usr/bin/secret-tool`](https://manpages.debian.org/unstable/libsecret-tools/secret-tool.1.en.html)을 설치하고 GNOME Keyring이나 Secret Service를 지원하는 KWallet의 잠금을 해제하세요. 항목이 없어진 경우에는 `/usr/bin/busctl`로 [잠긴 항목까지 조회](https://specifications.freedesktop.org/secret-service/latest/lookup-attributes.html)해 부재를 확인합니다. 확인할 수 없으면 기존 참조를 유지합니다.
+
+### GNOME Keyring과 KDE KWallet
+
+`choco-pi auth keyring-status`로 현재 세션에서 `org.freedesktop.secrets`를 제공하는 서비스를 확인하세요. GNOME Keyring의 `gnome-keyring-daemon`과 [KDE KWallet](https://github.com/KDE/kwallet/blob/master/README.md)의 `ksecretd`를 구분합니다. 이 명령은 키링을 시작하거나 잠금을 해제하지 않으며 인증 정보도 읽지 않습니다.
+
+두 패키지가 함께 설치돼 있어도 한 번에 현재 세션의 서비스 하나만 사용합니다. KDE에서 GNOME Keyring이 표시될 수도 있습니다. 데스크톱을 바꿔도 키가 다른 키링으로 자동 복사되지는 않습니다. KDE에서는 Secret Service를 제공하는 KWallet이 필요합니다.
+
+### 처음 실행할 때
+
+이전 버전의 세션을 종료하세요. 새 실행기는 `auth.json`에 있는 공급자 인증 정보와 Figma 토큰을 키링에 저장하고 다시 읽어 확인한 후, 파일에는 유형과 참조만 남깁니다. `auth.json`이 없는 구형 프로필에서는 `oauth.json`과 `settings.json`의 `apiKeys`도 이전합니다. 같은 공급자에 두 값이 있으면 Pi의 우선순위에 따라 OAuth를 사용합니다. 기존 인증 목록이 있으면 로그아웃한 계정이 복원되지 않도록 구형 파일을 자동으로 가져오지 않습니다.
+
+- 갱신된 값을 저장한 뒤 이전 항목 삭제가 실패하면 비밀값을 제외한 식별자만 `*.keyring-cleanup.json`에 기록합니다. 잠금을 풀고 다시 실행하거나 해당 검색 키 저장·삭제를 재시도하세요. 키링 항목이 실제로 없어졌다면 다시 로그인할 수 있습니다.
+- 내장 MCP의 동기식 저장소는 `mcp-auth.json`에 AES-256-GCM 암호문과 키 식별자를 두고, 프로필별 암호화 키는 키링에 보관합니다. `--no-mcp`나 모델 목록 조회에는 MCP 키를 요청하지 않습니다. 다른 세션에서 처음 로그인한 뒤 재시작 안내가 나오면 실행 중인 세션을 다시 여세요.
+- 웹 검색 확장은 OpenAI, Exa, Kagi, Datalab 키를 이전합니다. 별도 브라우저 확장의 Brave·Exa 키는 `web-search set-key --stdin`으로 다시 저장할 때 옮깁니다.
+- 화면 제어 헬퍼는 포털 권한을 복구할 때 토큰을 이전합니다. 저장할 수 없으면 새 토큰은 세션 메모리에만 남습니다. `/computer-use portal reset`으로 초기화할 수 있습니다.
+
+### 직접 관리하는 설정
+
+`choco-pi auth migrate-keyring`은 현재 프로필의 `models.json`과 `mcp.json`을 처리합니다. 신뢰하는 프로젝트의 `.pi` 폴더는 해당 프로젝트에서 `--project`를 명시했을 때만 처리합니다. 이 옵션은 Pi가 읽는 설정 경로를 바꾸지 않습니다.
+
+```sh
+choco-pi auth migrate-keyring
+choco-pi auth migrate-keyring --project
+```
+
+이전 대상은 API 키, 인증 헤더, OAuth 클라이언트 시크릿, stdio MCP의 `env`에서 `_TOKEN`, `_API_KEY`, `_PASSWORD` 등으로 식별할 수 있는 값입니다. 임의의 이름을 붙인 비밀값은 직접 확인하세요. 기존 환경 변수와 명령 참조는 유지하며, 리터럴은 Pi의 `!command` 조회 참조로 바꿉니다. 링크 파일은 교체하지 않습니다. 파일별로 처리하므로 두 번째 파일이 실패해도 첫 번째 이전은 유지됩니다.
+
+설정을 수정한 뒤 `choco-pi auth migrate-keyring --list-unused`로 해당 범위에서 참조하지 않는 이전 항목을 확인하세요. 다른 폴더에 참조를 복사하지 않았는지 확인한 다음 `choco-pi auth migrate-keyring --remove-unused <UUID>`로 한 건씩 삭제할 수 있습니다. 프로젝트 설정에는 두 명령 모두 `--project`를 붙이세요.
+
+프로필을 이동하거나 키링을 초기화하면 다시 로그인해야 할 수 있습니다. 일반 `pi`나 이전 실행기와 프로필을 공유하지 마세요. 기존 백업과 `.migrated` 파일은 변경하지 않습니다. 검증하지 않은 Pi 버전에서는 인증 파일을 변경하기 전에 시작을 중단합니다.

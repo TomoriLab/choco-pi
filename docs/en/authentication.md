@@ -55,3 +55,37 @@ If you signed in with Google Antigravity:
 
 2. Sign in with the [Google AI Ultra plan](#google-ai-ultra-plan), or set up a Gemini API key as described above.
 3. If you set `<agent directory>/google-antigravity.json` or the `CHOCO_PI_ANTIGRAVITY_*` environment variables, delete them. choco-pi no longer reads them.
+
+## Linux system keyring
+
+The standalone Linux launcher uses [Secret Service](https://specifications.freedesktop.org/secret-service/latest-single/). On Debian, install `libsecret-tools` for [`/usr/bin/secret-tool`](https://manpages.debian.org/unstable/libsecret-tools/secret-tool.1.en.html) and unlock GNOME Keyring or a Secret Service-compatible KWallet. If a lookup fails, `/usr/bin/busctl` checks [both locked and unlocked items](https://specifications.freedesktop.org/secret-service/latest/lookup-attributes.html) before treating an entry as missing.
+
+### GNOME Keyring and KDE KWallet
+
+Run `choco-pi auth keyring-status` to identify the current owner of `org.freedesktop.secrets`. The check recognizes GNOME Keyring (`gnome-keyring-daemon`) and [KDE KWallet](https://github.com/KDE/kwallet/blob/master/README.md) (`ksecretd`). It does not start or unlock a keyring or read credentials.
+
+Only the session's active service handles requests, even if both packages are installed. A Plasma session can use GNOME Keyring. Switching desktops does not copy credentials between keyrings. KWallet must provide Secret Service.
+
+### First launch
+
+Close older sessions first. The launcher stores provider and Figma credentials in the keyring and verifies each item before replacing the original `auth.json` contents with types and references. If the profile has no `auth.json`, it imports `oauth.json` and the `apiKeys` section of `settings.json`. OAuth takes precedence for duplicate providers. An existing index prevents old files from restoring logged-out accounts.
+
+- If a deletion fails after a change, `*.keyring-cleanup.json` retains only item identifiers. Unlock the keyring and restart the launcher or retry the search key operation. Sign in again if an item is confirmed missing.
+- The synchronous MCP store keeps AES-256-GCM ciphertext and a key identifier in `mcp-auth.json`. The keyring holds the per-profile key. Model listings and `--no-mcp` skip MCP key access. If another session creates the first login, restart an older session when prompted.
+- Web search migrates OpenAI, Exa, Kagi and Datalab keys on activation. For the separate browser extension, save Brave and Exa keys again with `web-search set-key --stdin`.
+- The Linux helper migrates its portal token on restore. If persistence fails, new grants stay in memory for the session. Use `/computer-use portal reset` to clear them.
+
+### Custom configuration
+
+Use the first command for the active profile's `models.json` and `mcp.json`. The second targets only the current project's `.pi` directory. Run it only in a trusted project. It does not change which files Pi loads.
+
+```sh
+choco-pi auth migrate-keyring
+choco-pi auth migrate-keyring --project
+```
+
+The migration replaces literal API keys, sensitive headers, OAuth client secrets and recognizable stdio MCP `env` entries such as `*_TOKEN`, `*_API_KEY` and `*_PASSWORD` with Pi's `!command` lookup references. Review custom field names separately. Existing environment and command references stay intact. Linked files are never replaced. Each file commits separately, so a failure on the second leaves the first migrated.
+
+After editing the configuration, run `choco-pi auth migrate-keyring --list-unused`. Check for copies of the reference outside the selected directory before removing a recorded item with `choco-pi auth migrate-keyring --remove-unused <UUID>`. Add `--project` to both commands for project entries.
+
+Moving the profile or resetting the keyring may require a new login. Avoid sharing it with stock Pi or an older launcher. Existing backups and old `.migrated` files stay untouched. The launcher rejects unverified Pi versions before modifying credentials.

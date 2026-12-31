@@ -7,7 +7,13 @@ import {
   type SettingsValue,
 } from "@choco-pi/shared/agent-settings";
 import { isJsonObject, parseJsonValue } from "@choco-pi/shared/json";
+import { keyringEnabled } from "@choco-pi/shared/keyring-auth";
 import { isRuntimeRecord } from "@choco-pi/shared/runtime-values";
+import {
+  hasLiteralWebSearchKeys,
+  migrateWebSearchKeys,
+  saveProtectedWebSearchSettings,
+} from "./keyring.ts";
 import {
   getLegacyWebSearchConfigPaths,
   getWebSearchAgentDir,
@@ -80,18 +86,23 @@ export async function readWebSearchConfigStrict(agentDir?: string): Promise<Conf
   return result.config;
 }
 
-export function migrateLegacyWebSearchConfig(options?: {
+export async function migrateLegacyWebSearchConfig(options?: {
   agentDir?: string;
   legacyPaths?: readonly string[];
 }): Promise<LegacyMigrationResult> {
+  const agentDir = options?.agentDir ?? getWebSearchAgentDir();
+  const legacyPaths = options?.legacyPaths ?? getLegacyWebSearchConfigPaths();
+  await migrateWebSearchKeys(agentDir, legacyPaths);
   return migrateLegacySettings({
-    agentDir: options?.agentDir ?? getWebSearchAgentDir(),
+    agentDir,
     section: WEB_SEARCH_SETTINGS_SECTION,
-    legacyPaths: options?.legacyPaths ?? getLegacyWebSearchConfigPaths(),
-    convert: (legacy) =>
-      isJsonObject(legacy)
-        ? { kind: "converted", value: legacy }
-        : { kind: "rejected", reason: "it is not a JSON object" },
+    legacyPaths,
+    convert: (legacy) => {
+      if (!isJsonObject(legacy)) return { kind: "rejected", reason: "it is not a JSON object" };
+      if (keyringEnabled() && hasLiteralWebSearchKeys(legacy))
+        return { kind: "rejected", reason: "credentials changed during keyring migration" };
+      return { kind: "converted", value: legacy };
+    },
   });
 }
 
@@ -115,11 +126,10 @@ async function persistConfigPatch(
   removeKeys?: readonly string[],
 ): Promise<ConfigObject> {
   const agentDir = getWebSearchAgentDir();
-  const next = await patchChocoPiSection(
-    agentDir,
-    WEB_SEARCH_SETTINGS_SECTION,
-    settingsPatchOf(patch, removeKeys),
-  );
+  const changes = settingsPatchOf(patch, removeKeys);
+  const next = keyringEnabled()
+    ? await saveProtectedWebSearchSettings(agentDir, changes)
+    : await patchChocoPiSection(agentDir, WEB_SEARCH_SETTINGS_SECTION, changes);
   if (agentDir === getWebSearchAgentDir()) {
     cachedSequence = ++lastSequence;
     cachedAgentDir = agentDir;

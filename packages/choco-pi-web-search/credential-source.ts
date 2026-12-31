@@ -2,6 +2,8 @@ import { exec } from "node:child_process";
 import { promisify } from "node:util";
 import { arr, compile, obj, opt, union, unknown } from "@earendil-works/pi-schema";
 import { isStringValue } from "./value-guards.ts";
+import { keyringOverridesEnvironment, readWebSearchKey } from "./keyring.ts";
+import { getWebSearchAgentDir } from "./utils.ts";
 
 const execAsync = promisify(exec);
 const COMMAND_TIMEOUT_MS = 5_000;
@@ -176,7 +178,20 @@ export async function resolveCredential(options: CredentialOptions): Promise<str
     throw new CredentialResolutionError(options.provider, "invalid-source");
   }
   if (source?.startsWith("$")) return resolveEnvironmentReference(options, source);
+  if (source?.startsWith("keyring:")) return resolveKeyringCredential(options, source);
   return normalize(options.environmentValue) ?? source;
+}
+
+async function resolveKeyringCredential(
+  options: CredentialOptions,
+  source: string,
+): Promise<string> {
+  const environment = normalize(options.environmentValue);
+  if (environment !== null && !keyringOverridesEnvironment(source)) return environment;
+  options.signal?.throwIfAborted();
+  const key = await readWebSearchKey(getWebSearchAgentDir(), options.provider, source);
+  options.signal?.throwIfAborted();
+  return key;
 }
 
 async function resolveCommandCredential(

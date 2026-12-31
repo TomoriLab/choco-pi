@@ -188,6 +188,12 @@ if [ ! -f "$home/agent/choco-pi/profile.json" ]; then
     *) die "no choco-pi profile in $home/agent; run choco-pi self setup" ;;
   esac
 fi
+if [ "$(command -p uname -s)" = Linux ]; then
+  case "$#:${1:-}" in
+    1:--version | 1:-v | 1:--help | 1:-h) ;;
+    *) PI_CLI_RELATIVE=scripts/keyring/launch.ts ;;
+  esac
+fi
 if [ "$runtime" = bun ]; then
   if [ -z "$BUN" ]; then
     printf '%s\n' \

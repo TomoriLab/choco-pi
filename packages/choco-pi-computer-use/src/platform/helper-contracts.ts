@@ -310,6 +310,7 @@ const platformPortalDiagnosticsSchema = obj(
     eis: bool(),
     eiText: bool(),
     persistMode: num(),
+    restoreWarning: opt(str()),
     appId: opt(str()),
     attributionMethod: opt(str()),
   },

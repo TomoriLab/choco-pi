@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { piAgentDir } from "@choco-pi/shared/pi-paths";
+import { KeyringAuth, keyringEnabled } from "@choco-pi/shared/keyring-auth";
 import {
   isPropertyContainer,
   isStringValue,
@@ -50,6 +51,13 @@ export async function readAuthToken(options: ReadAuthTokenOptions): Promise<stri
   if (envValue) return envValue;
 
   const authFile = options.authFile ?? defaultAuthFile();
+  const [name, ...rest] = options.authPath;
+  if (keyringEnabled() && name) {
+    const data = await new KeyringAuth(authFile).read(name);
+    const value = getPath(data, rest);
+    if (isStringValue(value) && value.trim()) return value.trim();
+    throw new MissingAuthTokenError(options.envName, options.authPath, authFile);
+  }
   try {
     const raw = await readFile(authFile, "utf8");
     const parsed = parseFigmaJson(raw);

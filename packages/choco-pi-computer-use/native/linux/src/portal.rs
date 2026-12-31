@@ -1,6 +1,7 @@
 use crate::app_policy::self_attribution;
 use crate::eis_input::EisClient;
 use crate::pipewire_capture::{CapturedFrame, PipeWireBackend, PipeWireStreamHandle};
+use crate::portal_tokens::PortalTokens;
 use crate::protocol::{BridgeError, HELPER_APP_ID};
 use crate::sessions::SessionManager;
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
@@ -8,10 +9,7 @@ use ashpd::desktop::remote_desktop::{DeviceType, RemoteDesktop, SelectDevicesOpt
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 use ashpd::desktop::{PersistMode, Session};
 use futures_util::StreamExt;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -19,12 +17,6 @@ use tokio::sync::Mutex;
 
 const KILL_SWITCH_SHORTCUT_ID: &str = "choco-pi-stop";
 const KILL_SWITCH_TRIGGER: &str = "<Super><Ctrl>Escape";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct StoredPortalToken {
-    restore_token: String,
-    persist_mode: u32,
-}
 
 #[derive(Debug, Clone)]
 pub struct PortalStreamMeta {
@@ -88,7 +80,7 @@ impl ActivePortalSession {
 }
 
 pub struct PortalManager {
-    token_path: PathBuf,
+    tokens: PortalTokens,
     app_id: Option<String>,
     attribution_method: String,
     active: Mutex<Option<ActivePortalSession>>,
@@ -102,7 +94,7 @@ impl PortalManager {
     pub fn new(token_path: PathBuf) -> Self {
         let (app_id, attribution_method) = self_attribution();
         Self {
-            token_path,
+            tokens: PortalTokens::new(token_path),
             app_id,
             attribution_method,
             active: Mutex::new(None),
@@ -166,6 +158,7 @@ impl PortalManager {
     pub async fn status(&self) -> PortalStatus {
         let (rd, sc) = self.probe_portals().await;
         let (app_id, attribution_method) = self.ensure_host_app_registered().await;
+        let saved_mode = self.tokens.mode().await;
         let guard = self.active.lock().await;
         let kill_switch_bound = self.kill_switch_bound.load(Ordering::SeqCst);
         let kill_switch_triggers = self.kill_switch_triggers.load(Ordering::SeqCst);
@@ -198,7 +191,7 @@ impl PortalManager {
                 eis_pointer: false,
                 eis_keyboard: false,
                 ei_text: false,
-                persist_mode: self.load_token().map_or(0, |t| t.persist_mode),
+                persist_mode: saved_mode,
                 app_id,
                 attribution_method,
                 kill_switch_bound,
@@ -207,35 +200,12 @@ impl PortalManager {
         }
     }
 
-    pub fn has_saved_token(&self) -> bool {
-        self.load_token().is_some()
+    pub async fn has_saved_token(&self) -> bool {
+        self.tokens.load().await.is_some()
     }
 
-    fn load_token(&self) -> Option<StoredPortalToken> {
-        let content = fs::read_to_string(&self.token_path).ok()?;
-        let parsed: StoredPortalToken = serde_json::from_str(&content).ok()?;
-        if parsed.restore_token.trim().is_empty() {
-            return None;
-        }
-        Some(parsed)
-    }
-
-    fn save_token(&self, token: &str, persist_mode: u32) {
-        if let Some(parent) = self.token_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let payload = StoredPortalToken {
-            restore_token: token.to_string(),
-            persist_mode,
-        };
-        let Ok(serialized) = serde_json::to_string_pretty(&payload) else {
-            return;
-        };
-        let tmp = self.token_path.with_extension("tmp");
-        if fs::write(&tmp, serialized).is_ok() {
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-            let _ = fs::rename(&tmp, &self.token_path);
-        }
+    pub fn restore_warning(&self) -> Option<&'static str> {
+        self.tokens.warning()
     }
 
     pub async fn close_session(&self) -> bool {
@@ -263,11 +233,12 @@ impl PortalManager {
     pub async fn reset_session(&self) -> Value {
         let _registration = self.registration.lock().await;
         let had_active = self.close_active().await;
-        let token_removed = fs::remove_file(&self.token_path).is_ok();
+        let token_removed = self.tokens.reset().await;
         *self.probed.lock().await = None;
         json!({
             "sessionClosed": had_active,
             "tokenRemoved": token_removed,
+            "portalRestoreWarning": self.restore_warning(),
         })
     }
 
@@ -356,7 +327,7 @@ impl PortalManager {
             BridgeError::new("portal_session_failed", format!("create_session: {e}"))
         })?;
 
-        let saved = self.load_token();
+        let saved = self.tokens.load().await;
         let mut chosen_persist: u32 = 2;
         let modes = [
             (2u32, PersistMode::ExplicitlyRevoked),
@@ -419,7 +390,9 @@ impl PortalManager {
             })?;
 
         if let Some(new_token) = response.restore_token() {
-            self.save_token(new_token, chosen_persist);
+            if !self.tokens.save(new_token, chosen_persist).await {
+                chosen_persist = 0;
+            }
         }
 
         let eis_client = match rd.connect_to_eis(&session, Default::default()).await {
@@ -538,8 +511,8 @@ mod tests {
     async fn closing_a_session_preserves_the_restore_token_until_reset() {
         let dir = std::env::temp_dir().join(format!("cu-{}", Uuid::new_v4().simple()));
         let portal = PortalManager::new(dir.join("token.json"));
-        portal.save_token("fixture", 2);
-        assert!(portal.has_saved_token());
+        assert!(portal.tokens.save("fixture", 2).await);
+        assert!(portal.has_saved_token().await);
         *portal.active.lock().await = Some(ActivePortalSession {
             portal: None,
             eis: None,
@@ -550,10 +523,10 @@ mod tests {
         });
         assert!(portal.close_session().await);
         assert!(!portal.close_session().await);
-        assert_eq!(portal.load_token().unwrap().restore_token, "fixture");
+        assert_eq!(portal.tokens.load().await.unwrap().restore_token, "fixture");
         let result = portal.reset_session().await;
         assert_eq!(result["tokenRemoved"], true);
-        assert!(!portal.has_saved_token());
-        fs::remove_dir(dir).unwrap();
+        assert!(!portal.has_saved_token().await);
+        tokio::fs::remove_dir(dir).await.unwrap();
     }
 }

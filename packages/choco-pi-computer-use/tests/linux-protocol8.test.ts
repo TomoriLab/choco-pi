@@ -65,6 +65,7 @@ interface MockState {
   };
   grants?: Partial<MockState["permissions"]>;
   portalRestoreAvailable?: boolean;
+  portalRestoreWarning?: string;
   requests: JsonObject[];
 }
 
@@ -91,6 +92,7 @@ function mockDiagnosticsReply(state: MockState): JsonObject {
         eis: true,
         eiText: true,
         persistMode: 2,
+        restoreWarning: state.portalRestoreWarning ?? null,
         appId: "dev.choco-pi.computer-use",
         attributionMethod: "systemd_scope",
       },
@@ -163,6 +165,15 @@ function handleMockCommand(state: MockState, req: JsonObject): JsonObject {
     };
   }
   if (cmd === "resetPortalSession") {
+    if (state.portalRestoreWarning)
+      return {
+        ok: true,
+        result: {
+          sessionClosed: true,
+          tokenRemoved: false,
+          portalRestoreWarning: state.portalRestoreWarning,
+        },
+      };
     return { ok: true, result: { sessionClosed: true, tokenRemoved: true } };
   }
   if (cmd === "gnomeExtension") {
@@ -298,6 +309,20 @@ test("Linux checks noninteractive portal restoration without treating the token 
   delete mockState.grants;
   await assert.rejects(ensureLinuxReady(ctx, ready), /Linux setup requires an interactive session/);
   assert.equal(registrationCount(), 3);
+});
+
+test("a locked portal keyring preserves the live grant and reports an incomplete reset", async (t) => {
+  await prepareWayland(t);
+  mockState.portalRestoreWarning = "Unlock the system keyring.";
+  t.after(() => {
+    delete mockState.portalRestoreWarning;
+  });
+  mockState.permissions = { accessibility: true, screenRecording: true, remoteDesktop: true };
+  const ctx = await createTestExtensionContext(tempDir);
+  const ready = await ensureLinuxReady(ctx, { lastPermissionCheckAt: 0 });
+  assert.equal(ready.helperDiagnostics?.portal?.restoreWarning, mockState.portalRestoreWarning);
+  assert.equal(registrationCount(), 0);
+  await assert.rejects(resetLinuxPortalSession(), /Unlock the keyring/);
 });
 
 test("Linux setup reads new grants after registration before asking for permissions", async (t) => {
