@@ -67,6 +67,7 @@ function parsePortalDiagnostics(value: JsonField): PlatformPortalDiagnostics | u
     eis: toBoolean(value.eis),
     eiText: toBoolean(value.eiText),
     persistMode: Math.trunc(toFiniteNumber(value.persistMode, 0)),
+    restoreWarning: toOptionalString(value.restoreWarning),
     appId: toOptionalString(value.appId),
     attributionMethod: toOptionalString(value.attributionMethod),
   };

@@ -589,7 +589,9 @@ export function nextStepsHint(home: string): string {
     step("choco-pi", "start choco-pi"),
     step(
       "/login",
-      `sign in to a provider (stored only in ${path.join(home, "agent", "auth.json")})`,
+      process.platform === "linux"
+        ? "sign in to a provider (requires secret-tool and an unlocked system keyring)"
+        : `sign in to a provider (stored only in ${path.join(home, "agent", "auth.json")})`,
     ),
     step("/preferences", "change language, style, persona and other preferences"),
     "",

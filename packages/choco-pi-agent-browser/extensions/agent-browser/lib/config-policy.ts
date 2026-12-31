@@ -9,7 +9,7 @@ import { piStateRoot } from "@choco-pi/shared/pi-paths";
 export type BrowserDefaultProfilePolicy = "explicit-only" | "authenticated-only" | "always";
 export type AgentBrowserConfigScope = "global" | "project" | "override" | "env-fallback";
 export type ConfigLayerScope = "global" | "project" | "override";
-export type CredentialSourceKind = "literal" | "env" | "command";
+export type CredentialSourceKind = "literal" | "env" | "command" | "keyring";
 export type WebSearchProvider = "exa" | "brave";
 export type WebSearchProviderConfigKey = "exaApiKey" | "braveApiKey";
 export interface WebSearchProviderDescriptor {
@@ -106,7 +106,12 @@ const CONFIG_DIR_NAME = ".pi";
 export const AGENT_BROWSER_CONFIG_ENV = "PI_AGENT_BROWSER_CONFIG";
 export const BRAVE_API_KEY_ENV = "BRAVE_API_KEY";
 export const EXA_API_KEY_ENV = "EXA_API_KEY";
-const CONFIG_RELATIVE_PATH = [CONFIG_DIR_NAME, "config", "pi-agent-browser-native", "config.json"];
+export const CONFIG_RELATIVE_PATH = [
+  CONFIG_DIR_NAME,
+  "config",
+  "pi-agent-browser-native",
+  "config.json",
+] as const;
 const GLOBAL_CONFIG_RELATIVE_PATH = [
   CONFIG_DIR_NAME,
   "config",
@@ -114,6 +119,7 @@ const GLOBAL_CONFIG_RELATIVE_PATH = [
   "config.json",
 ];
 export const SECRET_COMMAND_TIMEOUT_MS = 15_000;
+export const KEYRING_PREFIX = "keyring:";
 
 const WEB_SEARCH_PROVIDER_DESCRIPTORS: Readonly<
   Record<WebSearchProvider, WebSearchProviderDescriptor>
@@ -365,10 +371,8 @@ export function parseAgentBrowserConfigLayer(
   let parsed: RuntimeValue;
   try {
     parsed = parseJsonValue(raw);
-  } catch (error) {
-    errors.push(
-      `Could not parse ${scope} config ${path}: ${error instanceof Error ? error.message : String(error)}`,
-    );
+  } catch {
+    errors.push(`Could not parse ${scope} config ${path}: invalid JSON.`);
     return undefined;
   }
   const config = validateAgentBrowserConfig(parsed, path, errors, warnings);
@@ -382,6 +386,8 @@ function classifyCredentialSource(
 ): CredentialSource | undefined {
   const trimmed = rawValue.trim();
   if (!trimmed) return undefined;
+  if (trimmed.startsWith(KEYRING_PREFIX))
+    return { kind: "keyring", provider, rawValue: trimmed, scope };
   if (trimmed.startsWith("!")) return { kind: "command", provider, rawValue: trimmed, scope };
   if (trimmed.includes("$")) return { kind: "env", provider, rawValue: trimmed, scope };
   return { kind: "literal", provider, rawValue: trimmed, scope };
@@ -594,6 +600,7 @@ export function getCredentialSourceSummary(
   provider?: WebSearchProvider,
 ): string {
   if (!source) return "not configured";
+  if (source.kind === "keyring") return `configured via system keyring (${source.scope})`;
   if (source.kind === "command") return `configured via command (${source.scope})`;
   if (source.kind === "env") return `configured via environment interpolation (${source.scope})`;
   if (source.scope === "env-fallback") {

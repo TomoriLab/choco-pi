@@ -43,6 +43,7 @@ function launchFailureOf(
 }
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LAUNCHER = path.join(ROOT, "bin", "choco-pi");
+const runtimeEntry = process.platform === "linux" ? "scripts/keyring/launch.ts" : PI_CLI_RELATIVE;
 const NODE_DIR = path.dirname(process.execPath);
 
 const EnvReportSchema = obj({
@@ -277,7 +278,7 @@ test("self verbs never collide with Pi subcommands: Pi's words always reach Pi",
   const home = path.join(directory, "home");
   const app = path.join(directory, "app");
   await copyApp(app);
-  const stub = path.join(app, PI_CLI_RELATIVE);
+  const stub = path.join(app, runtimeEntry);
   await mkdir(path.dirname(stub), { recursive: true });
   await writeFile(
     stub,
@@ -385,7 +386,7 @@ async function runLauncher(
 async function stubApp(directory: string, home: string): Promise<string> {
   const app = path.join(directory, "app");
   await copyApp(app);
-  const stub = path.join(app, PI_CLI_RELATIVE);
+  const stub = path.join(app, runtimeEntry);
   await mkdir(path.dirname(stub), { recursive: true });
   await writeFile(
     stub,
@@ -444,7 +445,7 @@ test("runtime precedence: CHOCO_PI_RUNTIME, then install.json, then node; Bun ge
       "--no-env-file",
       "--no-install",
       `--config=${path.join(app, BUNFIG_RELATIVE)}`,
-      path.join(app, PI_CLI_RELATIVE),
+      path.join(app, runtimeEntry),
       ...args,
       "",
     ].join("\n");
@@ -696,7 +697,9 @@ test("AC11 under Bun: --mode rpc leaves bun as the spawned process with no sh or
   assert.match(path.basename(executable), /^bun/, "the spawned pid runs bun");
   assert.match(
     own,
-    /--no-env-file --no-install --config=\S+bunfig\.toml \S+\/dist\/bundle\/cli\.js --mode rpc/,
+    process.platform === "linux"
+      ? /--no-env-file --no-install --config=\S+bunfig\.toml \S+\/scripts\/keyring\/launch\.ts --mode rpc/
+      : /--no-env-file --no-install --config=\S+bunfig\.toml \S+\/dist\/bundle\/cli\.js --mode rpc/,
   );
   const { stdout: table } = await runFile("ps", ["-A", "-o", "pid=,pgid=,comm=,args="]);
   const group = table

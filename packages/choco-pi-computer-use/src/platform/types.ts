@@ -15,6 +15,7 @@ export interface PlatformPortalDiagnostics {
   eis: boolean;
   eiText: boolean;
   persistMode: number;
+  restoreWarning?: string;
   appId?: string;
   attributionMethod?: string;
 }

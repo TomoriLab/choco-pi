@@ -103,7 +103,10 @@ async function registerLinuxPermissions(signal?: AbortSignal): Promise<void> {
 
 async function checkLinuxPermissions(signal?: AbortSignal): Promise<PermissionStatus> {
   const result = jsonObjectOf(
-    await linuxHelper.command("checkPermissions", linuxPermissionFields(), { signal }),
+    await linuxHelper.command("checkPermissions", linuxPermissionFields(), {
+      signal,
+      timeoutMs: 55_000,
+    }),
   );
   return {
     accessibility: toBoolean(result?.accessibility),
@@ -121,6 +124,7 @@ function permissionHintFor(
   diagnostics: PlatformDiagnostics,
 ): string | undefined {
   const hints: string[] = [];
+  if (diagnostics.portal?.restoreWarning) hints.push(diagnostics.portal.restoreWarning);
   if (status.source?.attribution === "caller") {
     hints.push(
       "Portal app_id attribution is not bound to dev.choco-pi.computer-use (systemd user scope unavailable); persistent grants may not appear under the app name in DE settings.",
@@ -172,7 +176,9 @@ export async function linuxForegroundSection(
 }
 
 export async function resetLinuxPortalSession(signal?: AbortSignal): Promise<JsonObject> {
-  const result = await linuxHelper.command("resetPortalSession", {}, { signal });
+  const result = await linuxHelper.command("resetPortalSession", {}, { signal, timeoutMs: 35_000 });
+  if (isJsonObject(result) && result.portalRestoreWarning)
+    throw new Error("Could not clear the portal restore token. Unlock the keyring and retry.");
   return isJsonObject(result) ? result : {};
 }
 

@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 
 import { parseJsonValue } from "@choco-pi/shared/json";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { systemKeyring } from "@choco-pi/shared/keyring";
+import { withKeyringCleanup, type StageKeyringItem } from "@choco-pi/shared/keyring-cleanup";
+import { searchConfigPath, searchKeyring } from "../extensions/agent-browser/lib/search-keyring.ts";
+import { randomUUID } from "node:crypto";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   AGENT_BROWSER_CONFIG_ENV,
   BRAVE_API_KEY_ENV,
   DEFAULT_WEB_SEARCH_PROVIDER,
   EXA_API_KEY_ENV,
+  KEYRING_PREFIX,
   WEB_SEARCH_PROVIDERS,
   formatBrowserExecutableStatus,
   formatBrowserProfileStatus,
@@ -105,7 +111,8 @@ Notes:
   Global config:  ~/.pi/config/pi-agent-browser-native/config.json
   Project config: .pi/config/pi-agent-browser-native/config.json
   Override:       ${AGENT_BROWSER_CONFIG_ENV}=/path/to/config.json
-  Loaded config may use plaintext, environment interpolation, or !command credential sources; displayed status redacts resolved keys.
+  On Linux, set-key saves the key in the system keyring and writes only a reference to the config.
+  Environment interpolation, !command sources, and existing literal values are supported.
   Use --provider for set-key, set-command, and clear; set-env infers exa/brave from ${EXA_API_KEY_ENV} or ${BRAVE_API_KEY_ENV}.
 `;
 }
@@ -151,7 +158,12 @@ async function readConfig(path: string): Promise<ConfigDocument> {
     }
     throw error;
   }
-  const parsed = parseJsonValue(raw);
+  let parsed: RuntimeValue;
+  try {
+    parsed = parseJsonValue(raw);
+  } catch {
+    throw new Error(`Could not parse ${path}: invalid JSON.`);
+  }
   if (!isRecord(parsed) || Array.isArray(parsed)) {
     throw new Error(`${path} must contain a JSON object.`);
   }
@@ -165,6 +177,26 @@ async function writeConfig(path: string, config: ConfigDocument): Promise<void> 
     await chmod(dirname(path), 0o700);
     await chmod(path, 0o600);
   } catch {}
+}
+
+async function replaceKeyringConfig(
+  path: string,
+  previous: ConfigDocument,
+  config: ConfigDocument,
+  held: () => void,
+): Promise<void> {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    if (!isDeepStrictEqual(await readConfig(path), previous)) {
+      throw new Error("Search configuration changed during keyring update. Please retry.");
+    }
+    held();
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 function copySection(config: ConfigDocument, key: string): ConfigDocument {
@@ -212,19 +244,59 @@ function requireWebSearchProviderSelection(flags: CliFlags): WebSearchProviderSe
   throw new UsageError("--provider is required and must be exa, brave, or all.");
 }
 
-function setWebSearchCredential(
-  config: ConfigDocument,
-  provider: WebSearchProvider,
-  value: string,
-): void {
-  config.webSearch = {
-    ...copySection(config, "webSearch"),
-    [getWebSearchProviderConfigKey(provider)]: value,
-  };
+type SearchCredentialUpdate =
+  | { kind: "key"; provider: WebSearchProvider; value: string }
+  | { kind: "source"; provider: WebSearchProvider; value: string }
+  | { kind: "clear"; provider: WebSearchProviderSelection };
+
+function searchItem(section: ConfigDocument, field: string): string | undefined {
+  const value = section[field];
+  if (!hasRuntimeType(value, "string") || !value.trim().startsWith(KEYRING_PREFIX))
+    return undefined;
+  return value.trim().slice(KEYRING_PREFIX.length);
 }
 
-function clearWebSearchCredential(config: ConfigDocument, provider: WebSearchProvider): void {
-  deleteSectionField(config, "webSearch", getWebSearchProviderConfigKey(provider));
+export async function updateSearchCredential(
+  target: ConfigWriteTarget,
+  update: SearchCredentialUpdate,
+  keyring: typeof systemKeyring = systemKeyring,
+): Promise<void> {
+  const linux = process.platform === "linux";
+  const file = linux ? await searchConfigPath(target.path, target.scope, true) : target.path;
+  const storeFor = (slot: string) => searchKeyring(file, slot, keyring);
+  async function apply(transaction?: { stage: StageKeyringItem; held: () => void }) {
+    const config = await readConfig(file);
+    const section = copySection(config, "webSearch");
+    const providers = update.provider === "all" ? WEB_SEARCH_PROVIDERS : [update.provider];
+    for (const provider of providers) {
+      const slot = getWebSearchProviderConfigKey(provider);
+      const previous = searchItem(section, slot);
+      if (previous !== undefined && transaction) await transaction.stage({ slot, id: previous });
+      delete section[slot];
+    }
+    if (update.kind === "key" && transaction) {
+      const slot = getWebSearchProviderConfigKey(update.provider);
+      const id = randomUUID();
+      await transaction.stage({ slot, id });
+      await storeFor(slot).write(id, update.value);
+      section[slot] = KEYRING_PREFIX + id;
+    } else if (update.kind !== "clear") {
+      section[getWebSearchProviderConfigKey(update.provider)] = update.value;
+    }
+    const next = { ...config, webSearch: section };
+    if (transaction) await replaceKeyringConfig(file, config, next, transaction.held);
+    else await writeConfig(file, next);
+  }
+  if (!linux) return apply();
+  return withKeyringCleanup(
+    file,
+    storeFor,
+    async ({ slot, id }) => {
+      const config = await readConfig(file);
+      return searchItem(copySection(config, "webSearch"), slot) === id;
+    },
+    (stage, held) => apply({ stage, held }),
+  );
 }
 
 function printPaths(): void {
@@ -307,10 +379,9 @@ async function setWebSearchKey(_args: readonly string[], flags: CliFlags): Promi
   const provider = requireWebSearchProvider(flags);
   const key = await readSecretFromStdin(flags.stdin);
   const { path, scope } = selectWritePath(flags);
-  await mutateConfig(path, (config) => {
-    setWebSearchCredential(config, provider, key);
-  });
-  console.log(`Saved ${getWebSearchProviderLabel(provider)} key to ${scope} config: ${path}`);
+  await updateSearchCredential({ path, scope }, { kind: "key", provider, value: key });
+  const location = process.platform === "linux" ? "system keyring" : `${scope} config`;
+  console.log(`Saved ${getWebSearchProviderLabel(provider)} key to ${location} for ${path}`);
 }
 
 async function setWebSearchEnv(args: readonly string[], flags: CliFlags): Promise<void> {
@@ -320,9 +391,7 @@ async function setWebSearchEnv(args: readonly string[], flags: CliFlags): Promis
   const provider = requireWebSearchProvider(flags, envName);
   const envReference = `$${envName}`;
   const { path, scope } = selectWritePath(flags);
-  await mutateConfig(path, (config) => {
-    setWebSearchCredential(config, provider, envReference);
-  });
+  await updateSearchCredential({ path, scope }, { kind: "source", provider, value: envReference });
   console.log(`Saved ${getWebSearchProviderLabel(provider)} ${scope} env reference to: ${path}`);
 }
 
@@ -331,22 +400,14 @@ async function setWebSearchCommand(args: readonly string[], flags: CliFlags): Pr
   const command = args.slice(1).join(" ").trim();
   if (!command) throw new UsageError("set-command requires a command string.");
   const { path, scope } = selectWritePath(flags);
-  await mutateConfig(path, (config) => {
-    setWebSearchCredential(config, provider, `!${command}`);
-  });
+  await updateSearchCredential({ path, scope }, { kind: "source", provider, value: `!${command}` });
   console.log(`Saved ${getWebSearchProviderLabel(provider)} ${scope} command source to: ${path}`);
 }
 
 async function clearWebSearchCredentials(_args: readonly string[], flags: CliFlags): Promise<void> {
   const selection = requireWebSearchProviderSelection(flags);
   const { path, scope } = selectWritePath(flags);
-  await mutateConfig(path, (config) => {
-    if (selection === "all") {
-      for (const provider of WEB_SEARCH_PROVIDERS) clearWebSearchCredential(config, provider);
-    } else {
-      clearWebSearchCredential(config, selection);
-    }
-  });
+  await updateSearchCredential({ path, scope }, { kind: "clear", provider: selection });
   console.log(
     `Cleared ${selection === "all" ? "all web-search" : getWebSearchProviderLabel(selection)} credential source in ${scope} config: ${path}`,
   );

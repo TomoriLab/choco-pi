@@ -6,6 +6,7 @@ mod ime;
 mod overlay;
 mod pipewire_capture;
 mod portal;
+mod portal_tokens;
 mod protocol;
 mod server;
 mod sessions;
@@ -248,6 +249,7 @@ impl LinuxBridge {
                 "eisKeyboard": portal_status.eis_keyboard,
                 "eiText": portal_status.ei_text,
                 "persistMode": portal_status.persist_mode,
+                "restoreWarning": self.portal.restore_warning(),
                 "appId": portal_status.app_id,
                 "attributionMethod": portal_status.attribution_method,
                 "virtualOutput": stream_meta.as_ref().is_some_and(|m| m.is_virtual),
@@ -323,7 +325,8 @@ impl LinuxBridge {
             "screenRecordingPreflight": portal_status.screencast_available || caps.direct_capture,
             "screenRecordingCapturable": screen_capturable,
             "remoteDesktop": remote_desktop_ok,
-            "portalRestoreAvailable": !is_x11_or_virt && self.portal.has_saved_token(),
+            "portalRestoreAvailable": !is_x11_or_virt && self.portal.has_saved_token().await,
+            "portalRestoreWarning": self.portal.restore_warning(),
             "gnomeExtension": gnome_ext,
             "source": {
                 "attribution": attribution,

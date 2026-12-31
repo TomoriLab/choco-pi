@@ -82,7 +82,7 @@ choco-pi
 
 각 키는 한 번만 추가됩니다. 파일에 그 키가 없고, 이전 설정 단계가 아직 처리하지 않은 키일 때만 넣습니다. 이전 단계에서 처리한 키는 그때 실제로 넣지 않았더라도 다시 넣지 않습니다. `self setup`과 `self update`는 사용자가 정한 값을 덮어쓰지 않고, 사용자가 지운 키를 다시 넣지도 않습니다. 시드가 새 버전으로 바뀌면 그 버전에서 새로 생긴 키만 추가합니다. 설정 과정이 어느 시드 버전과 어떤 키까지 처리했는지는 `~/.choco-pi/agent/choco-pi/settings-seed.json`에 기록됩니다. 값을 바꾸려면 `settings.json`을 직접 고치거나 `/preferences`나 Pi의 `/settings`를 쓰세요.
 
-직접 요청하지 않는 한 설정 과정은 `pi`나 `~/.pi`에서 아무것도 가져오지 않습니다([선택: `pi` 환경설정을 한 번 가져오기](#선택-pi-환경설정을-한-번-가져오기) 참고). 공급자에 따라 달라지는 값과 개인적인 값은 비워 둡니다. `defaultProvider`, `defaultModel`, `defaultThinkingLevel`, `enabledModels`, `agentLanguage`, `sessionAutoNameModel`, `hooks`가 여기에 해당합니다. 특히 독립 실행형 설정은 `enabledModels` 범위를 기록하지 않습니다. 아직 로그인하지 않은 공급자의 모델이 범위에 들어 있으면 Pi가 시작할 때마다 경고하기 때문입니다. 범위가 필요하면 `/login` 후 `/scoped-models`로 정하세요. 첫 설정은 마지막에 다음 순서를 안내합니다. `choco-pi` 실행, `/login`으로 로그인(인증 정보는 `~/.choco-pi/agent/auth.json`에만 저장), `/preferences` 열기.
+직접 요청하지 않는 한 설정 과정은 `pi`나 `~/.pi`에서 아무것도 가져오지 않습니다([선택: `pi` 환경설정을 한 번 가져오기](#선택-pi-환경설정을-한-번-가져오기) 참고). 공급자에 따라 달라지는 값과 개인적인 값은 비워 둡니다. `defaultProvider`, `defaultModel`, `defaultThinkingLevel`, `enabledModels`, `agentLanguage`, `sessionAutoNameModel`, `hooks`가 여기에 해당합니다. 특히 독립 실행형 설정은 `enabledModels` 범위를 기록하지 않습니다. 아직 로그인하지 않은 공급자의 모델이 범위에 들어 있으면 Pi가 시작할 때마다 경고하기 때문입니다. 범위가 필요하면 `/login` 후 `/scoped-models`로 정하세요. 설정이 끝나면 `choco-pi`를 실행해 `/login`으로 로그인하고 `/preferences`를 여세요. Linux에서 로그인 정보를 저장하려면 [시스템 키링](authentication.md#linux-시스템-키링)과 `secret-tool`이 필요합니다.
 
 #### 선택: `pi` 환경설정을 한 번 가져오기
 
@@ -136,7 +136,7 @@ Bun을 써도 Node.js는 여전히 필요합니다. 설치 프로그램, `self a
 
 #### `pi`와의 분리
 
-독립 실행형 명령은 로그인 정보(`auth.json`), 세션, 설정, 신뢰 결정, MCP 설정, 캐시를 `~/.choco-pi` 아래에 따로 두며, `~/.pi`에는 아무것도 쓰지 않습니다. `~/.pi`를 읽는 것은 선택 명령인 `self setup --import-pi-settings`를 실행할 때뿐이고, 이때도 `~/.pi/agent/settings.json`만 읽습니다. choco-pi 문서에서 `~/.pi/agent` 아래 경로가 나오면, 독립 실행형 명령에서는 `~/.choco-pi/agent`(`$CHOCO_PI_HOME/agent`) 아래의 같은 경로로 바꿔 읽으세요.
+독립 실행형 명령은 로그인 설정(`auth.json`), 세션, 설정, 신뢰 결정, MCP 설정, 캐시를 `~/.choco-pi` 아래에 따로 두며, `~/.pi`에는 아무것도 쓰지 않습니다. `~/.pi`를 읽는 것은 선택 명령인 `self setup --import-pi-settings`를 실행할 때뿐이고, 이때도 `~/.pi/agent/settings.json`만 읽습니다. choco-pi 문서에서 `~/.pi/agent` 아래 경로가 나오면, 독립 실행형 명령에서는 `~/.choco-pi/agent`(`$CHOCO_PI_HOME/agent`) 아래의 같은 경로로 바꿔 읽으세요.
 
 다음 항목은 의도적으로 공유합니다.
 

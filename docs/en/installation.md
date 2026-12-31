@@ -84,7 +84,7 @@ Setup adds each key at most once: only when the file lacks it and no earlier set
 
 Setup imports nothing from `pi` or `~/.pi` unless you ask it to (see [Optional: import your `pi` preferences once](#optional-import-your-pi-preferences-once)). It leaves unset the values that depend on your provider or are personal: `defaultProvider`, `defaultModel`, `defaultThinkingLevel`, `enabledModels`, `agentLanguage`, `sessionAutoNameModel`, and `hooks`. The standalone setup writes no `enabledModels` scope, because Pi warns at every start about each scoped model whose provider has no login yet. After `/login`, set a scope with `/scoped-models` if you want one.
 
-The first setup ends by listing the next steps: start `choco-pi`, run `/login` (credentials are stored only in `~/.choco-pi/agent/auth.json`), and open `/preferences`.
+After setup, start `choco-pi`, run `/login`, and open `/preferences`. On Linux, saving a login requires the [system keyring](authentication.md#linux-system-keyring) and `secret-tool`.
 
 #### Optional: import your `pi` preferences once
 
@@ -140,7 +140,7 @@ Bun does not remove the need for Node.js: the installer, every `self` command in
 
 #### Separation from `pi`
 
-The standalone command keeps its own login (`auth.json`), sessions, settings, trust decisions, MCP configuration, and caches under `~/.choco-pi`, and never writes to `~/.pi`. It reads `~/.pi` only through the optional `self setup --import-pi-settings`, which reads `~/.pi/agent/settings.json` and nothing else. Wherever these docs name a path under `~/.pi/agent`, the standalone command uses the same path under `~/.choco-pi/agent` (`$CHOCO_PI_HOME/agent`).
+The standalone command keeps its own login settings (`auth.json`), sessions, settings, trust decisions, MCP configuration, and caches under `~/.choco-pi`, and never writes to `~/.pi`. It reads `~/.pi` only through the optional `self setup --import-pi-settings`, which reads `~/.pi/agent/settings.json` and nothing else. Wherever these docs name a path under `~/.pi/agent`, the standalone command uses the same path under `~/.choco-pi/agent` (`$CHOCO_PI_HOME/agent`).
 
 Some things are shared by design:
 

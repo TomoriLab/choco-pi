@@ -451,6 +451,7 @@ function linuxStatusLines(): string[] {
     lines.push(
       `portal: remote_desktop=${diagnostics.portal.remoteDesktop}, screencast=${diagnostics.portal.screenCast}, eis=${diagnostics.portal.eis}, ei_text=${diagnostics.portal.eiText}, app_id=${diagnostics.portal.appId ?? "none"}`,
     );
+    if (diagnostics.portal.restoreWarning) lines.push(diagnostics.portal.restoreWarning);
   }
   if (diagnostics.gnomeExtension && diagnostics.gnomeExtension !== "not_applicable") {
     lines.push(`gnome_extension: ${diagnostics.gnomeExtension}`);

@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { readStoredCredential } from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
+import { getAgentDir, readStoredCredential } from "@earendil-works/pi-coding-agent";
+import { compile, lit, num, obj, str } from "@earendil-works/pi-schema";
+import { KeyringAuth, keyringEnabled } from "@choco-pi/shared/keyring-auth";
 import { WebSocket } from "undici";
 import {
   buildWebSocketHeaders,
@@ -9,9 +12,16 @@ import {
 import type { PrototypeTransport } from "./protocol.ts";
 import { isWireEvent, isTextFrame, type WireEvent } from "./wire.ts";
 
-function openPrototypeSocket(): WebSocket {
-  const credential = readStoredCredential("openai-codex");
-  if (credential?.type !== "oauth" || credential.expires <= Date.now() + 120000) {
+const isOAuth = compile(
+  obj({ type: lit("oauth"), expires: num(), access: str() }, { open: true }),
+).check;
+
+async function openPrototypeSocket(signal: AbortSignal): Promise<WebSocket> {
+  const credential = keyringEnabled()
+    ? await new KeyringAuth(join(getAgentDir(), "auth.json")).read("openai-codex")
+    : readStoredCredential("openai-codex");
+  signal.throwIfAborted();
+  if (!isOAuth(credential) || credential.expires <= Date.now() + 120000) {
     throw new Error("prototype_requires_existing_unexpired_codex_login");
   }
   const headers = buildWebSocketHeaders(
@@ -65,7 +75,11 @@ async function* readerEvents(
 
 export async function connectPrototype(signal: AbortSignal): Promise<PrototypeTransport> {
   signal.throwIfAborted();
-  const socket = openPrototypeSocket();
+  const socket = await openPrototypeSocket(signal);
+  if (signal.aborted) {
+    socket.close();
+    signal.throwIfAborted();
+  }
   let ended = false;
   let controller: ReadableStreamDefaultController<WireEvent>;
   const events = new ReadableStream<WireEvent>({

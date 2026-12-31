@@ -2,12 +2,16 @@ import { hasRuntimeType } from "./parsing.ts";
 import { exec as execCallback } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
+import type { systemKeyring } from "@choco-pi/shared/keyring";
+import { searchConfigPath, searchKeyring } from "./search-keyring.ts";
 
 import {
+  KEYRING_PREFIX,
   SECRET_COMMAND_TIMEOUT_MS,
   buildAgentBrowserConfigState,
   getAgentBrowserConfigPaths,
   getWebSearchCredentialSource,
+  getWebSearchProviderConfigKey,
   getWebSearchProviderOrder,
   mergeAgentBrowserConfig,
   parseAgentBrowserConfigLayer,
@@ -24,6 +28,7 @@ import type {
 
 export {
   AGENT_BROWSER_CONFIG_ENV,
+  KEYRING_PREFIX,
   BRAVE_API_KEY_ENV,
   DEFAULT_WEB_SEARCH_PROVIDER,
   EXA_API_KEY_ENV,
@@ -147,10 +152,22 @@ async function resolveCredentialSource(
 export async function resolveWebSearchCredential(
   state: AgentBrowserConfigState,
   provider: WebSearchProvider,
-  options: { env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {},
+  options: { env?: NodeJS.ProcessEnv; signal?: AbortSignal; keyring?: typeof systemKeyring } = {},
 ): Promise<ResolvedCredential | undefined> {
   if (!state.webSearchEnabled || state.errors.length > 0) return undefined;
-  return resolveCredentialSource(getWebSearchCredentialSource(state, provider), options);
+  const source = getWebSearchCredentialSource(state, provider);
+  if (source?.kind !== "keyring") return resolveCredentialSource(source, options);
+  const { scope } = source;
+  if (scope === "env-fallback") throw new Error("Invalid search keyring source.");
+  const path = state.paths[scope];
+  if (!path) throw new Error("Missing search keyring configuration path.");
+  options.signal?.throwIfAborted();
+  const file = await searchConfigPath(path, scope);
+  const store = searchKeyring(file, getWebSearchProviderConfigKey(provider), options.keyring);
+  options.signal?.throwIfAborted();
+  const value = await store.read(source.rawValue.slice(KEYRING_PREFIX.length));
+  options.signal?.throwIfAborted();
+  return { source, value };
 }
 
 export async function resolvePreferredWebSearchCredential(

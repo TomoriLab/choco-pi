@@ -19,7 +19,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { PI_CLI_RELATIVE } from "./contract.ts";
+import { PI_CLI_RELATIVE, PI_PACKAGE_RELATIVE } from "./contract.ts";
 
 const runFile = promisify(execFile);
 
@@ -665,7 +665,10 @@ export async function exists(file: string): Promise<boolean> {
   }
 }
 
-const PI_LOADER_DIRECTORY = path.join(path.dirname(PI_CLI_RELATIVE), "chunks");
+const PI_LOADER_DIRECTORY =
+  process.platform === "linux"
+    ? path.join(PI_PACKAGE_RELATIVE, "dist", "core", "extensions")
+    : path.join(path.dirname(PI_CLI_RELATIVE), "chunks");
 
 export async function provisionCompileCache(app: string): Promise<void> {
   const loaderDirectory = await realpath(path.join(app, PI_LOADER_DIRECTORY));

@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
 import { withAuthFileLock } from "@choco-pi/shared/auth-file-lock";
+import { KeyringAuth, keyringEnabled } from "@choco-pi/shared/keyring-auth";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
@@ -139,7 +140,9 @@ async function configureAuthToken(
   return {
     stored: true,
     envWasSet,
-    message: `${options.displayName} token stored in ${options.authFile ?? defaultAuthFile()} at ${options.authPath.join(".")}.${envNote}`,
+    message: keyringEnabled()
+      ? `${options.displayName} token stored in the system keyring.${envNote}`
+      : `${options.displayName} token stored in ${options.authFile ?? defaultAuthFile()} at ${options.authPath.join(".")}.${envNote}`,
   };
 }
 
@@ -149,6 +152,16 @@ export async function writeAuthToken(options: {
   authFile?: string;
 }): Promise<void> {
   const authFile = options.authFile ?? defaultAuthFile();
+  if (keyringEnabled()) {
+    const [name, ...rest] = options.authPath;
+    if (!name || !rest.length) throw new Error("Invalid token path.");
+    await new KeyringAuth(authFile).modify(name, (current) => {
+      const next = current ?? {};
+      setPath(next, rest, options.token);
+      return Promise.resolve(next);
+    });
+    return;
+  }
   await mkdir(dirname(authFile), { recursive: true });
   await safeChmod(dirname(authFile), 0o700);
 

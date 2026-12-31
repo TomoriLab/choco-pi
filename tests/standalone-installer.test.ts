@@ -1136,7 +1136,12 @@ async function assertBunRuntimeSwitch(layout: StageOneLayout, bunMirror: string)
   const { stdout: viaBun } = await runFile(path.join(binDir, "choco-pi"), ["hello"], {
     env: launcherEnvironment,
   });
-  assert.match(viaBun, /^FAKEBUN --no-env-file --no-install --config=\S+ \S+cli\.js hello$/m);
+  assert.match(
+    viaBun,
+    process.platform === "linux"
+      ? /^FAKEBUN --no-env-file --no-install --config=\S+ \S+\/scripts\/keyring\/launch\.ts hello$/m
+      : /^FAKEBUN --no-env-file --no-install --config=\S+ \S+cli\.js hello$/m,
+  );
 }
 
 async function assertUninstallKeepsUserFiles(layout: StageOneLayout, userHome: string) {
@@ -2118,6 +2123,9 @@ test("setup of an installed app keeps Pi's compiled extensions inside that app o
   for (const [name, packageDirectory] of await vendoredPackageSources())
     await linkInto(path.join(app, "node_modules"), packageDirectory, name);
   await installRealPi(app);
+  await cp(path.join(ROOT, "scripts", "keyring"), path.join(app, "scripts", "keyring"), {
+    recursive: true,
+  });
   const extension = path.join(directory, "cache-probe.ts");
   await writeFile(extension, "export default function probe(_pi: object): void {}\n");
   const temporary = path.join(directory, "tmp");
@@ -2129,7 +2137,10 @@ test("setup of an installed app keeps Pi's compiled extensions inside that app o
       env: { ...environment, CHOCO_PI_HOME: home, TMPDIR: temporary, PI_OFFLINE: "1", ...extra },
       timeout: 60_000,
     });
-  const probed = path.join(app, path.dirname(PI_CLI_RELATIVE), "chunks", "node_modules");
+  const probed =
+    process.platform === "linux"
+      ? path.join(app, PI_PACKAGE_RELATIVE, "dist", "core", "extensions", "node_modules")
+      : path.join(app, path.dirname(PI_CLI_RELATIVE), "chunks", "node_modules");
 
   await launch(["self", "setup"], { CHOCO_PI_HOME: path.join(directory, "elsewhere") });
   assert.equal(await exists(probed), false, "a checkout outside the home stays untouched");

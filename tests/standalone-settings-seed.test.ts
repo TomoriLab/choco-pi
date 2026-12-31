@@ -385,7 +385,15 @@ test("a fresh standalone setup prints next steps once and starts in RPC mode wit
   assert.match(first.stdout, /^seeded: theme, /m);
   assert.match(first.stdout, /^seeded: .*settings\.json -> chocoPi\.codex$/m);
   assert.match(first.stdout, /^seeded: .*settings\.json -> chocoPi\.ui$/m);
-  assert.match(first.stdout, /^ {2}\/login .*only in .*home\/agent\/auth\.json\)$/m);
+  if (process.platform === "linux") {
+    assert.match(
+      first.stdout,
+      /^ {2}\/login .*requires secret-tool and an unlocked system keyring\)$/m,
+    );
+    assert.doesNotMatch(first.stdout, /^ {2}\/login .*stored only in .*auth\.json/m);
+  } else {
+    assert.match(first.stdout, /^ {2}\/login .*only in .*home\/agent\/auth\.json\)$/m);
+  }
   assert.match(first.stdout, /^ {2}\/preferences /m);
   const settingsPath = path.join(home, "agent", "settings.json");
   const settings = await readFile(settingsPath, "utf8");
